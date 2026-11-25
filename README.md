@@ -1,0 +1,163 @@
+# andron
+
+Standalone multi-agent discussion harness. Participants speak in a fixed order over a shared public transcript; a dedicated Minutes writer keeps private per-round notes; the session ends when every participant reaches quorum; the report is then reviewed interleaved with revisions until every participant approves the same draft.
+
+The UI is built directly on `@oh-my-pi/pi-tui` — the same renderer and component library as OMP's Agent Hub — so the roster, live speaker highlight, spinners, modals, and transcript scrolling share OMP's terminal behavior.
+
+## Requirements
+
+- [Nix](https://nixos.org) with flakes enabled (dev shell provides Bun).
+- OMP credentials for at least one provider. Models come from OMP's model registry (`~/.omp/agent`), so an existing `omp /login` is enough.
+
+## Run
+
+```sh
+nix develop
+bun install
+bun start
+```
+
+With direnv, `direnv allow` in this directory activates the dev shell automatically.
+
+## Experience
+
+### Setup screen
+
+```
+◈ ANDRON setup · multi-agent discussion harness
+──────────────────────────────────────────────
+TOPIC
+  Design a zero-downtime multi-region migration plan
+PARTICIPANTS
+▸ Architect anthropic/claude-sonnet-4-5 · high
+  Pragmatist openai/gpt-5 · medium
+MINUTES WRITER
+  Minutes anthropic/claude-haiku-4-5 · no thinking
+SETTINGS
+  rounds 6 · report passes 4 · steering interrupt · 4096 tokens/turn
+──────────────────────────────────────────────
+↑↓ select · enter/e edit · a add · d delete · m minutes · t topic · s settings · r run · q quit
+```
+
+`a` / `e` open a participant form (name, model picker with fuzzy filter, thinking level, system prompt). The thinking selector exposes only the model's supported ladder; levels from older configs are clamped to the nearest supported tier at load and before every request. `m` assigns the Minutes writer (thinking is forced off). `t` opens a multi-line topic editor. `s` edits round caps, report-pass caps, steering behavior, and per-turn output cap.
+
+In the topic editor, `@` opens a workspace file picker (ignores `node_modules`, `.git`, build dirs, and hidden files); filter, then Enter to insert `@path` (quoted when the path contains spaces). Mentions are resolved when a **new** session starts: file contents are appended to every prompt as `<file path="…">` blocks under `REFERENCED FILES`, while the topic itself stays clean. Limits: 64 KiB per file, 256 KiB total, text only, workspace-relative; absolute paths, traversal, binaries, or a missing path-looking mention block the start with a setup error. Mentioned files are captured in the session snapshot, so a resumed session does not re-read them.
+
+The `Prompt` field opens a multi-line editor for that speaker's extra system instructions. They are prepended to the canonical system prompt for participants, reviewers, and the Minutes writer; the protocol rules (quorum tags, approval format, writer constraints) remain appended, so custom instructions cannot remove the state machine's contract.
+
+Instead of retyping instructions, press `f` on the `Prompt` field to link a file from the prompt library:
+
+- directory: `~/.andron/prompts/` (or `$ANDRON_HOME/prompts`);
+- accepted files: `.md` and `.txt`, max 16 KiB, referenced by basename only;
+- the file is re-read at every **new** session start, so external edits apply without touching the harness (a resumed session keeps its snapshot);
+- `x` unlinks the file; `enter` on a linked prompt opens the file content for one-off inline editing — saving detaches the link;
+- a missing file blocks the start with a visible setup error.
+
+A `⎘` marks file-linked prompts and `✎` marks inline prompts in the setup roster. Links persist in `~/.andron/config.json`; resolved text is captured in the session snapshot.
+
+### Discussion screen
+
+Wide terminals show the participant roster beside the transcript. The current speaker is called out with a spinner and a highlighted row; quorum votes, report approvals, token usage, elapsed time, and cost update live.
+
+```
+◈ ANDRON ⠹ discussion · round 2 · quorum 1/3 · report v1      03:12 · 42.1k tok · $0.0812
+  Design a zero-downtime multi-region migration plan
+──────────────────────────────┬────────────────────────────────────────────
+PARTICIPANTS                  │ Architect · discussion · 14:02
+1/3 quorum · 42.1k tok        │   The migration should start with logical replication…
+▸⠹ Architect  Q ✓ report      │
+    anthropic/claude-… · high │ Pragmatist · discussion · 14:03
+› ○ Pragmatist —              │   Logical replication is a good start, but…
+    openai/gpt-5 · medium     │
+○ ◉ Scribe —                  │ ⠹ Minutes · thinking…
+    anthropic/haiku… · notes  │
+                              │
+MINUTES                       │
+● Scribe                      │
+    report v1                 │
+──────────────────────────────┴────────────────────────────────────────────
+  > steer the discussion…  enter sends · ctrl+j newline
+tab roster · pgup/pgdn scroll · ctrl+n minutes · ctrl+r report · ctrl+s export · ctrl+q quit
+```
+
+Keys:
+
+| Key | Action |
+| --- | --- |
+| `tab` / `esc` | Toggle roster focus (roster: `↑↓`/`j k`, `enter` details, `n`/`r` panes) |
+| `pgup` / `pgdn` | Scroll the transcript; `shift+↑` / `shift+↓` scroll 5 rows |
+| `home` / `end` (roster focused) | Jump transcript to top / tail |
+| `ctrl+n` | Private Minutes pane |
+| `ctrl+t` | Per-speaker agent log (reasoning + full output, including MoM history) |
+| `ctrl+r` | Report pane (opens automatically on completion) |
+| `ctrl+g` | Selected participant details |
+| `ctrl+s` | Export the session to `./andron-<topic>-<timestamp>.md` |
+| `ctrl+q` | Stop/quit confirmation |
+| `ctrl+c` | Stop and quit immediately |
+
+### Steering
+
+Typing in the composer appends a `USER STEERING` message to the public transcript. With `steering interrupt` (default) the in-flight turn is aborted and re-run with the steer visible; the speaking order continues from the same participant. With `steering queue` the in-flight turn finishes first. Either way, quorum votes and report approvals reset, because every participant must re-evaluate the new direction.
+
+### Agent log
+
+`ctrl+t` (or `t` while the roster is focused) opens a per-speaker log instead of mixing everyone into the main thread:
+
+- a participant's log shows every turn that speaker produced, with the reasoning summary and the complete public reply/review, in order;
+- `←→` switches speakers, including the Minutes writer;
+- the Minutes writer's log shows every notes update per round and every report draft/revision (`v1`, `v2 · after Pragmatist`, …), not just the latest report;
+- if the selected speaker is currently generating, the live reasoning/text stream appears at the tail of their log.
+
+The log is user-facing only. Reasoning is stored on the message for the UI and Markdown export; prompt builders serialize `content` only, so no participant, the Minutes writer, or report reviewer ever receives another agent's reasoning. A message's `thinking` is never included in `renderTranscript()`.
+
+### Sessions and crash recovery
+
+Sessions are scoped to the folder they ran in: `~/.andron/sessions/<folder-slug>-<hash>/<session-id>.json` (or `$ANDRON_HOME/sessions/...`). A folder's list is unaffected by sessions in other folders.
+
+On startup, if the current folder has saved sessions, a session browser lists them newest first:
+
+- `enter` opens the selected session. `discussion`/`reporting` sessions resume at the saved step; a turn that was in flight is re-run, committed messages are kept, and no committed message is duplicated. `completed`/`stopped` sessions open read-only with transcript, agent logs, minutes, report, export, and crash-safe history intact.
+- `n` starts a new session (saved sessions are kept); `d` twice deletes the selected one; `q` quits.
+
+State is written durably after every committed change: messages, notes, report versions, quorum votes, approvals, and the exact step cursor. Writes are serialized, fsynced, and atomically renamed, so a crash or power loss leaves either the previous consistent step or the new one — never a torn file. The pre-folder single-session file is migrated into the current folder once.
+
+Returning to the session list from a run (`ctrl+q` → `r`) preserves the session; a cleanly stopped or completed session is still listed and viewable.
+
+## Protocol
+
+1. `discussion` — participants answer in creation order over the public transcript, each ending with `<QUORUM>TRUE</QUORUM>` or `<QUORUM>FALSE</QUORUM>`.
+2. After every full pass, the Minutes writer updates private notes (never shown to participants).
+3. A pass where every participant voted `TRUE` moves to `reporting`; a round cap forces the report with a warning.
+4. `reporting` — the Minutes writer drafts v1, then for each participant:
+   - approve with `<APPROVED>` → the approval counts for the current draft;
+   - otherwise the Minutes writer revises immediately, approves are cleared, and the next participant reviews the new draft.
+5. The session completes when every participant approves the same draft. A pass cap finalizes the latest draft with a warning.
+
+Participant failure handling: each turn retries once; a failed participant abstains for that turn. Three consecutive failures stop the session with an error.
+
+## Code map
+
+| Path | Responsibility |
+| --- | --- |
+| `src/index.ts` | CLI bootstrap: catalog, theme, alt-screen TUI |
+| `src/engine.ts` | Explicit step state machine, streaming turns, quorum/approval tracking |
+| `src/prompts.ts` | Prompt construction and `<QUORUM>` / `<APPROVED>` parsing |
+| `src/models.ts` | OMP auth + model registry, authenticated chat models |
+| `src/session-store.ts` | Per-folder session snapshots, listing, deletion, legacy migration |
+| `src/prompt-files.ts` | Prompt-library listing, validation, and per-session resolution |
+| `src/config-store.ts` | `~/.andron/config.json` (or `$ANDRON_HOME`) |
+| `src/ui/setup-screen.ts` | Roster setup, participant form, model picker, topic editor, settings |
+| `src/ui/resume-screen.ts` | Crash-recovery screen with resume point |
+| `src/ui/discussion-screen.ts` | Live roster, transcript, Minutes/report/detail panes, export |
+| `src/ui/*` | Small TUI primitives (chrome, modal frame, text buffers) |
+
+## Configuration
+
+Defaults live at `~/.andron/config.json` and are rewritten on every setup change:
+
+- participants (name, provider/model, thinking level, creation order);
+- Minutes writer (name, provider/model; thinking always off);
+- topic;
+- round cap, report-pass cap, steering behavior, per-turn output cap.
+
+Override the directory with `ANDRON_HOME=/path`.

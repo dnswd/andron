@@ -1,0 +1,224 @@
+import type { ParticipantConfig, TranscriptMessage } from "./types.ts";
+
+export interface PromptPair {
+	system: string;
+	prompt: string;
+}
+
+/**
+ * Build the public transcript injected into every prompt.
+ *
+ * Reads `content` only. `TranscriptMessage.thinking` is provider reasoning shown
+ * exclusively in the user's UI/export and MUST never reach another agent.
+ */
+function renderTranscript(messages: readonly TranscriptMessage[]): string {
+	const blocks: string[] = [];
+	for (const message of messages) {
+		if (message.role === "system") continue;
+		const label =
+			message.role === "user" ? (message.kind === "steer" ? "USER STEERING" : "USER") : message.authorName;
+		blocks.push(`[${label}]\n${message.content.trim()}`);
+	}
+	return blocks.join("\n\n");
+}
+
+function roster(participants: readonly ParticipantConfig[]): string {
+	return participants.map((p, index) => `${index + 1}. ${p.name}`).join("\n");
+}
+
+export function discussantPrompt(
+	participant: ParticipantConfig,
+	participants: readonly ParticipantConfig[],
+	messages: readonly TranscriptMessage[],
+	topic: string,
+): PromptPair {
+	const custom = participant.systemPrompt?.trim();
+	const system = [
+		...(custom ? ["PARTICIPANT INSTRUCTIONS", custom, ""] : []),
+		`You are ${participant.name}, participant ${participants.indexOf(participant) + 1} of ${participants.length} in a structured multi-agent discussion.`,
+		"Speaking order:",
+		roster(participants),
+		"",
+		"Rules:",
+		`- Respond only as ${participant.name}. Never write another participant's turn or invent their messages.`,
+		"- Read the entire transcript, including any [USER STEERING] messages, before replying.",
+		"- Engage with the topic and with what other participants actually said. Add substance: agreements, disagreements, tradeoffs, concrete proposals.",
+		"- Be concise and direct. No preamble, no restating the whole transcript.",
+		"- End your response with exactly one final line:",
+		"  <QUORUM>TRUE</QUORUM> if you believe the group has fully and correctly addressed the topic, or",
+		"  <QUORUM>FALSE</QUORUM> otherwise.",
+	].join("\n");
+
+	const prompt = [
+		`TOPIC\n${topic.trim()}`,
+		"",
+		"TRANSCRIPT SO FAR",
+		renderTranscript(messages),
+		"",
+		`It is your turn, ${participant.name}. Reply now, ending with your quorum line.`,
+	].join("\n");
+
+	return { system, prompt };
+}
+
+export function notesPrompt(
+	momName: string,
+	messages: readonly TranscriptMessage[],
+	topic: string,
+	previousNotes: string,
+	round: number,
+	instructions?: string,
+): PromptPair {
+	const custom = instructions?.trim();
+	const system = [
+		...(custom ? ["WRITER INSTRUCTIONS", custom, ""] : []),
+		`You are ${momName}, the silent Minutes-of-Meeting writer for this discussion.`,
+		"You do not participate as a debater. You maintain private notes for the user.",
+		"Be factual and faithful to what each participant actually said. Never invent positions.",
+		"Output only the updated notes in Markdown.",
+	].join("\n");
+
+	const prompt = [
+		`TOPIC\n${topic.trim()}`,
+		"",
+		`PREVIOUS NOTES\n${previousNotes.trim() || "(none — this is the first round)"}`,
+		"",
+		`FULL PUBLIC TRANSCRIPT AFTER ROUND ${round}`,
+		renderTranscript(messages),
+		"",
+		"Update the private notes. Keep these sections:",
+		"1. Agreements and emerging consensus",
+		"2. Open disagreements and unresolved tradeoffs",
+		"3. User steering directives and whether they are addressed",
+		"4. Per-participant stance summary",
+	].join("\n");
+
+	return { system, prompt };
+}
+
+export function reportDraftPrompt(
+	momName: string,
+	messages: readonly TranscriptMessage[],
+	topic: string,
+	notes: string,
+	quorumReached: boolean,
+	instructions?: string,
+): PromptPair {
+	const custom = instructions?.trim();
+	const system = [
+		...(custom ? ["WRITER INSTRUCTIONS", custom, ""] : []),
+		`You are ${momName}, the Minutes-of-Meeting writer.`,
+		quorumReached
+			? "Every participant has reached quorum. Write the complete final report of the discussion."
+			: "The round cap was reached before every participant declared quorum. Write the report from what was actually discussed, and explicitly mark unresolved questions and participants who did not contribute.",
+		"Capture decisions, rationale, dissenting views, caveats, and action items. Do not invent facts or claim agreement that did not occur.",
+		"Output only the report in Markdown.",
+	].join("\n");
+
+	const prompt = [
+		`TOPIC\n${topic.trim()}`,
+		"",
+		`PRIVATE NOTES\n${notes.trim()}`,
+		"",
+		"FULL TRANSCRIPT",
+		renderTranscript(messages),
+		"",
+		quorumReached
+			? "Produce the complete initial Final Report (draft v1)."
+			: "Produce the complete initial Final Report (draft v1) for an incomplete discussion.",
+	].join("\n");
+
+	return { system, prompt };
+}
+
+export function reviewPrompt(
+	participant: ParticipantConfig,
+	messages: readonly TranscriptMessage[],
+	topic: string,
+	report: string,
+	version: number,
+): PromptPair {
+	const custom = participant.systemPrompt?.trim();
+	const system = [
+		...(custom ? ["PARTICIPANT INSTRUCTIONS", custom, ""] : []),
+		`You are ${participant.name}. The group reached quorum and the Minutes-of-Meeting writer drafted the final report.`,
+		"Your job is to verify that the report faithfully reflects the discussion and your position.",
+		"- If it is accurate and complete, reply with exactly: <APPROVED>",
+		"- Otherwise, list the precise corrections required. Do not write <APPROVED> in that case.",
+		"Do not rewrite the report yourself.",
+	].join("\n");
+
+	const prompt = [
+		`TOPIC\n${topic.trim()}`,
+		"",
+		"TRANSCRIPT",
+		renderTranscript(messages),
+		"",
+		`CURRENT REPORT (draft v${version})`,
+		report.trim(),
+		"",
+		`Review draft v${version} as ${participant.name}. Reply with <APPROVED> or exact corrections.`,
+	].join("\n");
+
+	return { system, prompt };
+}
+
+export function revisionPrompt(
+	momName: string,
+	messages: readonly TranscriptMessage[],
+	topic: string,
+	report: string,
+	version: number,
+	reviewerName: string,
+	feedback: string,
+	instructions?: string,
+): PromptPair {
+	const custom = instructions?.trim();
+	const system = [
+		...(custom ? ["WRITER INSTRUCTIONS", custom, ""] : []),
+		`You are ${momName}, the Minutes-of-Meeting writer.`,
+		"Revise the report to address the reviewer's feedback while preserving accurate consensus from earlier drafts.",
+		"Output only the complete revised report in Markdown. No meta-commentary.",
+	].join("\n");
+
+	const prompt = [
+		`TOPIC\n${topic.trim()}`,
+		"",
+		"TRANSCRIPT",
+		renderTranscript(messages),
+		"",
+		`CURRENT REPORT (draft v${version})`,
+		report.trim(),
+		"",
+		`FEEDBACK FROM ${reviewerName}`,
+		feedback.trim(),
+		"",
+		`Produce the complete revised report (draft v${version + 1}).`,
+	].join("\n");
+
+	return { system, prompt };
+}
+
+const QUORUM_TAG = /<QUORUM>\s*(TRUE|FALSE)\s*<\/QUORUM>/gi;
+
+export function parseQuorum(raw: string): { text: string; vote: boolean | null } {
+	let vote: boolean | null = null;
+	for (const match of raw.matchAll(QUORUM_TAG)) {
+		vote = (match[1] ?? "").toUpperCase() === "TRUE";
+	}
+	let text = raw.replace(QUORUM_TAG, "").trim();
+	const plain = text.match(/^\s*QUORUM\s*[:\-]?\s*(TRUE|FALSE)\s*$/im);
+	if (plain) {
+		if (vote === null) vote = (plain[1] ?? "").toUpperCase() === "TRUE";
+		text = text.replace(plain[0], "").trim();
+	}
+	return { text: text || raw.trim(), vote };
+}
+
+const APPROVAL_TAG = /<APPROVED>/gi;
+
+export function parseApproval(raw: string): { text: string; approved: boolean } {
+	const approved = APPROVAL_TAG.test(raw);
+	APPROVAL_TAG.lastIndex = 0;
+	return { text: raw.replace(APPROVAL_TAG, "").trim(), approved };
+}

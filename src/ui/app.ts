@@ -1,0 +1,201 @@
+import type { Component, TUI } from "@oh-my-pi/pi-tui";
+import { saveConfig, type StoredConfig } from "../config-store.ts";
+import { DiscussionEngine } from "../engine.ts";
+import { resolveTopicMentions } from "../file-mentions.ts";
+import type { Catalog, ModelOption } from "../models.ts";
+import { resolvePromptFiles } from "../prompt-files.ts";
+import { deleteSession, listSessions, saveSession } from "../session-store.ts";
+import {
+	DEFAULT_SETTINGS,
+	type ParticipantConfig,
+	type PersistedSessionState,
+	type SessionConfig,
+	type ThinkingLevel,
+} from "../types.ts";
+import { DiscussionScreen } from "./discussion-screen.ts";
+import { SessionsScreen } from "./sessions-screen.ts";
+import { SetupScreen } from "./setup-screen.ts";
+
+function seedParticipants(options: readonly ModelOption[]): SessionConfig["participants"] {
+	const picks = options.slice(0, 2);
+	const seed: ParticipantConfig[] = [];
+	const names = ["Architect", "Pragmatist"];
+	const thinking: ThinkingLevel[] = ["high", "medium"];
+	for (let index = 0; index < picks.length; index++) {
+		const option = picks[index];
+		if (!option) continue;
+		seed.push({
+			id: `seed-${index}`,
+			name: names[index] ?? `Agent ${index + 1}`,
+			provider: option.provider,
+			modelId: option.id,
+			thinking: thinking[index] ?? "medium",
+		});
+	}
+	return seed;
+}
+
+function configFromStored(stored: StoredConfig | null, catalog: Catalog): SessionConfig {
+	if (stored && stored.participants.length > 0) {
+		return {
+			topic: stored.lastTopic,
+			participants: stored.participants,
+			mom: stored.mom,
+			settings: stored.settings,
+		};
+	}
+	const participants = seedParticipants(catalog.options);
+	const first = catalog.options[0];
+	return {
+		topic: "",
+		participants,
+		mom: first ? { name: "Minutes", provider: first.provider, modelId: first.id } : null,
+		settings: { ...DEFAULT_SETTINGS },
+	};
+}
+
+export class App implements Component {
+	#ui: TUI;
+	#catalog: Catalog;
+	#config: SessionConfig;
+	#sessions: PersistedSessionState[];
+	#screen: Component & { dispose?(): void };
+	#done = Promise.withResolvers<void>();
+	#setupError = "";
+
+	constructor(
+		ui: TUI,
+		catalog: Catalog,
+		stored: StoredConfig | null,
+		sessions: readonly PersistedSessionState[],
+	) {
+		this.#ui = ui;
+		this.#catalog = catalog;
+		this.#config = configFromStored(stored, catalog);
+		this.#sessions = sessions.slice();
+		this.#screen = this.#sessions.length > 0 ? this.#makeSessions() : this.#makeSetup();
+	}
+
+	run(): Promise<void> {
+		return this.#done.promise;
+	}
+
+	#replaceScreen(screen: Component & { dispose?(): void }): void {
+		this.#screen.dispose?.();
+		this.#screen = screen;
+		this.#ui.setFocus(this);
+		this.#ui.requestRender();
+	}
+
+	#makeSetup(): Component {
+		return new SetupScreen(
+			this.#ui,
+			this.#catalog,
+			this.#config,
+			{
+				onConfigChanged: () => void this.#persist(),
+				onStart: () => void this.#startSession(),
+				onQuit: () => this.#finish(),
+			},
+			this.#setupError,
+		);
+	}
+
+	#makeSessions(): Component {
+		return new SessionsScreen(this.#ui, process.cwd(), this.#sessions, {
+			onOpen: (state) => this.#openSession(state),
+			onNew: () => {
+				this.#setupError = "";
+				this.#showSetup();
+			},
+			onDelete: (state) => this.#removeSession(state),
+			onQuit: () => this.#finish(),
+		});
+	}
+
+	#showSetup(): void {
+		this.#replaceScreen(this.#makeSetup());
+	}
+
+	#showSessions(): void {
+		this.#setupError = "";
+		void listSessions(process.cwd())
+			.then((sessions) => {
+				this.#sessions = sessions;
+				this.#replaceScreen(sessions.length > 0 ? this.#makeSessions() : this.#makeSetup());
+			})
+			.catch(() => this.#showSetup());
+	}
+
+	#removeSession(state: PersistedSessionState): void {
+		deleteSession(state);
+		this.#sessions = this.#sessions.filter((entry) => entry.id !== state.id);
+		this.#replaceScreen(this.#sessions.length > 0 ? this.#makeSessions() : this.#makeSetup());
+	}
+
+	#persist(): void {
+		void saveConfig({
+			participants: this.#config.participants,
+			mom: this.#config.mom,
+			settings: this.#config.settings,
+			lastTopic: this.#config.topic,
+		}).catch(() => undefined);
+	}
+
+	async #startSession(): Promise<void> {
+		this.#persist();
+		let sessionConfig: SessionConfig;
+		try {
+			sessionConfig = await resolvePromptFiles(this.#config);
+			const attachments = await resolveTopicMentions(sessionConfig.topic, process.cwd());
+			if (attachments.length > 0) sessionConfig = { ...sessionConfig, attachments };
+		} catch (error) {
+			this.#setupError = error instanceof Error ? error.message : String(error);
+			this.#showSetup();
+			return;
+		}
+		const engine = new DiscussionEngine(sessionConfig, this.#catalog.registry);
+		this.#setupError = "";
+		this.#attach(engine, () => engine.start(), sessionConfig);
+	}
+
+	#openSession(state: PersistedSessionState): void {
+		this.#config = state.config;
+		const engine = new DiscussionEngine(this.#config, this.#catalog.registry, state);
+		const active = state.phase === "discussion" || state.phase === "reporting";
+		this.#attach(engine, active ? () => engine.resume() : () => Promise.resolve(), state.config);
+	}
+
+	#attach(engine: DiscussionEngine, run: () => Promise<void>, sessionConfig: SessionConfig): void {
+		engine.onStateChange = () => saveSession(engine.snapshot());
+		const screen = new DiscussionScreen(this.#ui, engine, sessionConfig, {
+			onReturnToSetup: () => this.#showSessions(),
+			onQuit: () => this.#finish(),
+		});
+		this.#replaceScreen(screen);
+		void run().catch((error) => {
+			this.#setupError = error instanceof Error ? error.message : String(error);
+			this.#screen.dispose?.();
+			this.#screen = this.#makeSetup();
+			this.#ui.setFocus(this);
+			this.#ui.requestRender();
+		});
+	}
+
+	#finish(): void {
+		this.#screen.dispose?.();
+		this.#done.resolve();
+	}
+
+	render(width: number): readonly string[] {
+		return this.#screen.render(width);
+	}
+
+	handleInput(data: string): void {
+		this.#screen.handleInput?.(data);
+	}
+
+	invalidate(): void {
+		this.#screen.invalidate?.();
+	}
+}
