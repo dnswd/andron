@@ -1,20 +1,21 @@
 import type { Component, TUI } from "@oh-my-pi/pi-tui";
-import { saveConfig, type StoredConfig } from "../config-store.ts";
-import { DiscussionEngine } from "../engine.ts";
-import { resolveTopicMentions } from "../file-mentions.ts";
-import type { Catalog, ModelOption } from "../models.ts";
-import { resolvePromptFiles } from "../prompt-files.ts";
-import { deleteSession, listSessions, saveSession } from "../session-store.ts";
+import type { PromptLibrary } from "../adapters/prompt-library.ts";
+import { PiTurnRunner } from "../adapters/pi-turn-runner.ts";
+import { resolveTopicMentions } from "../adapters/topic-files.ts";
+import type { ConfigStore, StoredConfig } from "../adapters/config-store.ts";
+import { DiscussionEngine } from "../core/engine.ts";
+import type { Catalog, ModelOption } from "../adapters/catalog.ts";
+import type { SessionStore } from "../adapters/session-store.ts";
 import {
 	DEFAULT_SETTINGS,
 	type ParticipantConfig,
 	type PersistedSessionState,
 	type SessionConfig,
 	type ThinkingLevel,
-} from "../types.ts";
-import { DiscussionScreen } from "./discussion-screen.ts";
-import { SessionsScreen } from "./sessions-screen.ts";
-import { SetupScreen } from "./setup-screen.ts";
+} from "../core/types.ts";
+import { DiscussionScreen } from "./discussion/screen.ts";
+import { SessionsScreen } from "./sessions/screen.ts";
+import { SetupScreen } from "./setup/screen.ts";
 
 function seedParticipants(options: readonly ModelOption[]): SessionConfig["participants"] {
 	const picks = options.slice(0, 2);
@@ -54,9 +55,17 @@ function configFromStored(stored: StoredConfig | null, catalog: Catalog): Sessio
 	};
 }
 
+export interface AppStores {
+	config: ConfigStore;
+	sessions: SessionStore;
+	prompts: PromptLibrary;
+}
+
 export class App implements Component {
 	#ui: TUI;
 	#catalog: Catalog;
+	#runner: PiTurnRunner;
+	#stores: AppStores;
 	#config: SessionConfig;
 	#sessions: PersistedSessionState[];
 	#screen: Component & { dispose?(): void };
@@ -66,11 +75,14 @@ export class App implements Component {
 	constructor(
 		ui: TUI,
 		catalog: Catalog,
+		stores: AppStores,
 		stored: StoredConfig | null,
 		sessions: readonly PersistedSessionState[],
 	) {
 		this.#ui = ui;
 		this.#catalog = catalog;
+		this.#stores = stores;
+		this.#runner = new PiTurnRunner(catalog.registry);
 		this.#config = configFromStored(stored, catalog);
 		this.#sessions = sessions.slice();
 		this.#screen = this.#sessions.length > 0 ? this.#makeSessions() : this.#makeSetup();
@@ -91,6 +103,7 @@ export class App implements Component {
 		return new SetupScreen(
 			this.#ui,
 			this.#catalog,
+			this.#stores.prompts,
 			this.#config,
 			{
 				onConfigChanged: () => void this.#persist(),
@@ -119,7 +132,8 @@ export class App implements Component {
 
 	#showSessions(): void {
 		this.#setupError = "";
-		void listSessions(process.cwd())
+		void this.#stores.sessions
+			.list(process.cwd())
 			.then((sessions) => {
 				this.#sessions = sessions;
 				this.#replaceScreen(sessions.length > 0 ? this.#makeSessions() : this.#makeSetup());
@@ -128,25 +142,27 @@ export class App implements Component {
 	}
 
 	#removeSession(state: PersistedSessionState): void {
-		deleteSession(state);
+		this.#stores.sessions.delete(state);
 		this.#sessions = this.#sessions.filter((entry) => entry.id !== state.id);
 		this.#replaceScreen(this.#sessions.length > 0 ? this.#makeSessions() : this.#makeSetup());
 	}
 
 	#persist(): void {
-		void saveConfig({
-			participants: this.#config.participants,
-			mom: this.#config.mom,
-			settings: this.#config.settings,
-			lastTopic: this.#config.topic,
-		}).catch(() => undefined);
+		void this.#stores.config
+			.save({
+				participants: this.#config.participants,
+				mom: this.#config.mom,
+				settings: this.#config.settings,
+				lastTopic: this.#config.topic,
+			})
+			.catch(() => undefined);
 	}
 
 	async #startSession(): Promise<void> {
 		this.#persist();
 		let sessionConfig: SessionConfig;
 		try {
-			sessionConfig = await resolvePromptFiles(this.#config);
+			sessionConfig = await this.#stores.prompts.resolve(this.#config);
 			const attachments = await resolveTopicMentions(sessionConfig.topic, process.cwd());
 			if (attachments.length > 0) sessionConfig = { ...sessionConfig, attachments };
 		} catch (error) {
@@ -154,20 +170,20 @@ export class App implements Component {
 			this.#showSetup();
 			return;
 		}
-		const engine = new DiscussionEngine(sessionConfig, this.#catalog.registry);
+		const engine = new DiscussionEngine(sessionConfig, this.#runner);
 		this.#setupError = "";
 		this.#attach(engine, () => engine.start(), sessionConfig);
 	}
 
 	#openSession(state: PersistedSessionState): void {
 		this.#config = state.config;
-		const engine = new DiscussionEngine(this.#config, this.#catalog.registry, state);
+		const engine = new DiscussionEngine(this.#config, this.#runner, state);
 		const active = state.phase === "discussion" || state.phase === "reporting";
 		this.#attach(engine, active ? () => engine.resume() : () => Promise.resolve(), state.config);
 	}
 
 	#attach(engine: DiscussionEngine, run: () => Promise<void>, sessionConfig: SessionConfig): void {
-		engine.onStateChange = () => saveSession(engine.snapshot());
+		engine.onStateChange = () => this.#stores.sessions.save(engine.snapshot());
 		const screen = new DiscussionScreen(this.#ui, engine, sessionConfig, {
 			onReturnToSetup: () => this.#showSessions(),
 			onQuit: () => this.#finish(),

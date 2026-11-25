@@ -1,6 +1,6 @@
 import type { Model } from "@oh-my-pi/pi-ai";
 import { discoverAuthStorage, ModelRegistry } from "@oh-my-pi/pi-coding-agent";
-import { THINKING_LEVELS, type ThinkingLevel } from "./types.ts";
+import { THINKING_LEVELS, type ThinkingLevel } from "../core/types.ts";
 
 export interface ModelOption {
 	key: string;

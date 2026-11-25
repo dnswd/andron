@@ -1,0 +1,126 @@
+import { describe, expect, test } from "bun:test";
+import {
+	discussantPrompt,
+	notesPrompt,
+	parseApproval,
+	parseQuorum,
+	reportDraftPrompt,
+	reviewPrompt,
+	revisionPrompt,
+} from "../../src/core/prompts.ts";
+import type { ParticipantConfig, TranscriptMessage } from "../../src/core/types.ts";
+
+const ada: ParticipantConfig = {
+	id: "ada",
+	name: "Ada",
+	provider: "p",
+	modelId: "m",
+	thinking: "low",
+	systemPrompt: "PERSONA_MARKER",
+};
+const bob: ParticipantConfig = {
+	id: "bob",
+	name: "Bob",
+	provider: "p",
+	modelId: "m",
+	thinking: "off",
+};
+
+const transcript: TranscriptMessage[] = [
+	{
+		id: 1,
+		role: "user",
+		authorId: null,
+		authorName: "You",
+		kind: "discussion",
+		content: "PUBLIC_TOPIC",
+		timestamp: 1,
+	},
+	{
+		id: 2,
+		role: "agent",
+		authorId: "bob",
+		authorName: "Bob",
+		kind: "discussion",
+		content: "PUBLIC_ANSWER",
+		thinking: "SECRET_REASONING",
+		timestamp: 2,
+	},
+];
+
+describe("tag parsing", () => {
+	test("parses and strips an explicit quorum vote", () => {
+		expect(parseQuorum("answer\n<QUORUM>TRUE</QUORUM>")).toEqual({ text: "answer", vote: true });
+		expect(parseQuorum("answer <QUORUM>false</QUORUM>")).toEqual({ text: "answer", vote: false });
+	});
+
+	test("parses a plain quorum line", () => {
+		expect(parseQuorum("answer\nQUORUM: TRUE")).toEqual({ text: "answer", vote: true });
+	});
+
+	test("returns null when no vote is present", () => {
+		expect(parseQuorum("just text")).toEqual({ text: "just text", vote: null });
+	});
+
+	test("detects approval", () => {
+		expect(parseApproval("<APPROVED>")).toEqual({ text: "", approved: true });
+		expect(parseApproval("missing detail")).toEqual({ text: "missing detail", approved: false });
+	});
+});
+
+describe("prompt isolation", () => {
+	const builders = [
+		["discussant", () => discussantPrompt(ada, [ada, bob], transcript, "TOPIC")],
+		["review", () => reviewPrompt(ada, transcript, "TOPIC", "REPORT", 1)],
+		["notes", () => notesPrompt("Minutes", transcript, "TOPIC", "", 1, "WRITER_MARKER")],
+		["report", () => reportDraftPrompt("Minutes", transcript, "TOPIC", "NOTES", true, "WRITER_MARKER")],
+		["revision", () => revisionPrompt("Minutes", transcript, "TOPIC", "REPORT", 1, "Ada", "FIX", "WRITER_MARKER")],
+	] as const;
+
+	test.each(builders)("%s prompt never contains another agent's reasoning", (_name, build) => {
+		const pair = build();
+		const serialized = `${pair.system}\n${pair.prompt}`;
+		expect(serialized).toContain("PUBLIC_ANSWER");
+		expect(serialized).not.toContain("SECRET_REASONING");
+	});
+
+	test("custom participant instructions and writer instructions are included", () => {
+		expect(discussantPrompt(ada, [ada, bob], transcript, "TOPIC").system).toContain("PERSONA_MARKER");
+		expect(notesPrompt("Minutes", transcript, "TOPIC", "", 1, "WRITER_MARKER").system).toContain("WRITER_MARKER");
+	});
+
+	test("canonical protocol rules survive custom instructions", () => {
+		const pair = discussantPrompt(ada, [ada, bob], transcript, "TOPIC");
+		expect(pair.system).toContain("<QUORUM>TRUE</QUORUM>");
+		expect(reviewPrompt(ada, transcript, "TOPIC", "REPORT", 1).system).toContain("<APPROVED>");
+	});
+
+	test("report prompt distinguishes quorum from a forced round cap", () => {
+		const quorum = reportDraftPrompt("Minutes", transcript, "TOPIC", "NOTES", true);
+		const forced = reportDraftPrompt("Minutes", transcript, "TOPIC", "NOTES", false);
+
+		expect(quorum.system).toContain("Every participant has reached quorum");
+		expect(forced.system).toContain("round cap was reached");
+	});
+
+	test("review prompt includes the current report and user steering", () => {
+		const messages: TranscriptMessage[] = [
+			...transcript,
+			{
+				id: 3,
+				role: "user",
+				authorId: null,
+				authorName: "You",
+				kind: "steer",
+				content: "STEER_DIRECTIVE",
+				timestamp: 3,
+			},
+		];
+		const pair = reviewPrompt(ada, messages, "TOPIC", "REPORT_BODY", 2);
+
+		expect(pair.prompt).toContain("REPORT_BODY");
+		expect(pair.prompt).toContain("USER STEERING");
+		expect(pair.prompt).toContain("STEER_DIRECTIVE");
+		expect(pair.prompt).toContain("draft v2");
+	});
+});

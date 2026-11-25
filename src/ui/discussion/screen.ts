@@ -10,20 +10,27 @@ import {
 	theme,
 	truncateToWidth,
 	visibleWidth,
-	wrapTextWithAnsi,
 	type Component,
 	type TUI,
 } from "@oh-my-pi/pi-tui";
-import type { DiscussionEngine } from "../engine.ts";
+import type { DiscussionEngine } from "../../core/engine.ts";
+import { buildSessionMarkdown } from "../../core/export.ts";
 import {
+	MESSAGE_KIND_LABELS,
 	PARTICIPANT_COLORS,
-	type ParticipantConfig,
 	type ParticipantRuntime,
 	type SessionConfig,
 	type TranscriptMessage,
-} from "../types.ts";
-import { humanCost, humanDuration, humanTokens, hintLine, padRight, rule, spinnerGlyph } from "./chrome.ts";
-import { modalFrame, modalInnerWidth } from "./modal.ts";
+} from "../../core/types.ts";
+import { humanCost, humanDuration, humanTokens, hintLine, padRight, rule, spinnerGlyph } from "../components/chrome.ts";
+import {
+	liveLogLines,
+	momLogLines,
+	participantLogLines,
+	thinkingLines,
+	timestamp,
+} from "./agent-log.ts";
+import { modalFrame, modalInnerWidth } from "../components/modal.ts";
 
 export interface DiscussionCallbacks {
 	onReturnToSetup(): void;
@@ -40,23 +47,8 @@ const PHASE_LABEL: Record<string, string> = {
 	stopped: "stopped",
 };
 
-const KIND_LABEL: Record<string, string> = {
-	discussion: "discussion",
-	notes: "minutes",
-	report: "report",
-	review: "review",
-	revision: "revision",
-	steer: "steering",
-	system: "system",
-};
-
 function colorFor(participantIndex: number): (typeof PARTICIPANT_COLORS)[number] {
 	return PARTICIPANT_COLORS[participantIndex % PARTICIPANT_COLORS.length] ?? "subagent1";
-}
-
-function timestamp(ms: number): string {
-	const date = new Date(ms);
-	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
 function slugify(value: string): string {
@@ -352,55 +344,21 @@ export class DiscussionScreen implements Component {
 
 	async #export(): Promise<void> {
 		const engine = this.#engine;
-		const lines: string[] = [];
-		lines.push(`# ${this.#config.topic.split("\n")[0] || "Multi-agent discussion"}`);
-		lines.push("");
-		lines.push(`- Mode: ${engine.phase}`);
-		lines.push(`- Rounds: ${engine.round}`);
-		lines.push(`- Report version: ${engine.reportVersion}`);
-		lines.push(`- Elapsed: ${humanDuration(engine.elapsedMs)}`);
-		lines.push("");
-		lines.push("## Participants");
-		for (const participant of this.#config.participants) {
-			const runtime = engine.runtime.get(participant.id);
-			const flags: string[] = [];
-			if (runtime?.quorum) flags.push("quorum");
-			if (runtime?.approved) flags.push("approved");
-			lines.push(
-				`- ${participant.name} — ${participant.provider}/${participant.modelId} (thinking: ${participant.thinking})${flags.length ? ` [${flags.join(", ")}]` : ""}`,
-			);
-		}
-		if (this.#config.mom) lines.push(`- ${this.#config.mom.name} — ${this.#config.mom.provider}/${this.#config.mom.modelId} (Minutes writer)`);
-		lines.push("");
-		lines.push("## Transcript");
-		for (const message of engine.messages) {
-			lines.push("");
-			lines.push(`### ${message.authorName} — ${KIND_LABEL[message.kind] ?? message.kind}`);
-			lines.push("");
-			if (message.thinking) {
-				lines.push("> **Private reasoning** (visible only to you; never shared with other agents)");
-				lines.push("");
-				for (const line of message.thinking.split("\n")) lines.push(`> ${line}`);
-				lines.push("");
-			}
-			lines.push(message.content);
-		}
-		if (engine.notes) {
-			lines.push("");
-			lines.push("## Private Minutes");
-			lines.push("");
-			lines.push(engine.notes);
-		}
-		if (engine.report) {
-			lines.push("");
-			lines.push(`## Final Report (v${engine.reportVersion})`);
-			lines.push("");
-			lines.push(engine.report);
-		}
+		const markdown = buildSessionMarkdown({
+			config: this.#config,
+			phase: engine.phase,
+			round: engine.round,
+			reportVersion: engine.reportVersion,
+			elapsedMs: engine.elapsedMs,
+			messages: engine.messages,
+			notes: engine.notes,
+			report: engine.report,
+			runtime: engine.runtime,
+		});
 		const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 		const path = join(process.cwd(), `andron-${slugify(this.#config.topic)}-${stamp}.md`);
 		try {
-			await writeFile(path, `${lines.join("\n")}\n`, "utf8");
+			await writeFile(path, markdown, "utf8");
 			this.#setFlash(`Saved ${path}`, false);
 		} catch (error) {
 			this.#setFlash(`Export failed: ${error instanceof Error ? error.message : String(error)}`, true);
@@ -613,7 +571,7 @@ export class DiscussionScreen implements Component {
 			if (engine.partialThinking) {
 				const thinkingKey = `${width}:${engine.partialThinking}`;
 				if (!this.#liveThinkingCache || this.#liveThinkingCache.key !== thinkingKey) {
-					this.#liveThinkingCache = { key: thinkingKey, lines: this.#thinkingLines(engine.partialThinking, width) };
+					this.#liveThinkingCache = { key: thinkingKey, lines: thinkingLines(engine.partialThinking, width) };
 				}
 				lines.push(...this.#liveThinkingCache.lines);
 			}
@@ -645,25 +603,17 @@ export class DiscussionScreen implements Component {
 						? "success"
 						: colorFor(Math.max(0, participantIndex));
 		const name = message.role === "user" ? "You" : message.authorName;
-		const label = KIND_LABEL[message.kind] ?? message.kind;
+		const label = MESSAGE_KIND_LABELS[message.kind] ?? message.kind;
 		const quorum =
 			message.quorum === true ? theme.fg("success", " · Q") : message.quorum === false ? theme.fg("dim", " · no Q") : "";
 		const header = `${theme.fg(color, theme.bold(name))} ${theme.fg("dim", `· ${label} · ${timestamp(message.timestamp)}`)}${quorum}`;
-		const thinking = message.thinking ? this.#thinkingLines(message.thinking, width) : [];
+		const thinking = message.thinking ? thinkingLines(message.thinking, width) : [];
 		const markdown = new Markdown(message.content, 1, 0, getMarkdownTheme()).render(width);
 		return [
 			truncateToWidth(header, width),
 			...thinking,
 			...markdown.map((line) => truncateToWidth(line, width)),
 		];
-	}
-
-	#thinkingLines(text: string, width: number): string[] {
-		const label = `  ${theme.fg("thinkingText", "✻ thinking")} ${theme.fg("dim", `· ${text.length} chars · private`)}`;
-		const body = wrapTextWithAnsi(text, Math.max(10, width - 4)).map((line) =>
-			theme.fg("dim", `  ${line}`),
-		);
-		return [truncateToWidth(label, width), ...body];
 	}
 
 	#renderHints(width: number): string {
@@ -734,8 +684,8 @@ export class DiscussionScreen implements Component {
 		const liveHere = engine.current?.participantId === speakerKey;
 		const key = `${speakerKey}:${width}:${engine.messages.length}:${engine.notesHistory.length}:${engine.reportHistory.length}:${liveHere ? engine.partialThinking.length : -1}:${liveHere ? engine.partial.length : -1}`;
 		if (!this.#thoughtsCache || this.#thoughtsCache.key !== key) {
-			const lines = isMom ? this.#momLogLines(width) : this.#participantLogLines(participant!, width);
-			if (liveHere) lines.push(...this.#liveLogLines(width));
+			const lines = isMom ? momLogLines(engine, width) : participantLogLines(engine, participant!, width);
+			if (liveHere) lines.push(...liveLogLines(engine, width));
 			if (lines.length === 0) {
 				lines.push(
 					theme.fg("dim", `  Nothing emitted by ${isMom ? (this.#config.mom?.name ?? "Minutes") : participant!.name} yet.`),
@@ -763,79 +713,6 @@ export class DiscussionScreen implements Component {
 			...body.map((line) => truncateToWidth(line, width)),
 			hintLine(theme, [["esc", "back"], ["←→", "switch speaker"], ["↑↓/pg", "scroll"]], width),
 		].slice(0, rows);
-	}
-
-	#participantLogLines(participant: ParticipantConfig, width: number): string[] {
-		const lines: string[] = [];
-		for (const message of this.#engine.messages) {
-			if (message.authorId !== participant.id) continue;
-			const quorum =
-				message.quorum === true ? theme.fg("success", " · Q") : message.quorum === false ? theme.fg("dim", " · no Q") : "";
-			const label = `${theme.fg("thinkingText", "✻")} ${theme.fg("muted", KIND_LABEL[message.kind] ?? message.kind)} ${theme.fg("dim", `· ${timestamp(message.timestamp)}`)}${quorum}`;
-			lines.push(truncateToWidth(label, width));
-			if (message.thinking) lines.push(...this.#reasoningBody(message.thinking, width));
-			if (message.content.trim()) {
-				const markdown = new Markdown(message.content, 2, 0, getMarkdownTheme()).render(width);
-				lines.push(...markdown.map((line) => truncateToWidth(line, width)));
-			}
-			lines.push("");
-		}
-		return lines;
-	}
-
-	#momLogLines(width: number): string[] {
-		const engine = this.#engine;
-		const entries: Array<{ at: number; label: string; text: string }> = [];
-		for (const note of engine.notesHistory) {
-			entries.push({ at: note.timestamp ?? 0, label: `notes · round ${note.round}`, text: note.text });
-		}
-		if (entries.length === 0 && engine.notes) {
-			entries.push({ at: engine.startedAt, label: `notes · round ${Math.max(1, engine.round)}`, text: engine.notes });
-		}
-		for (const report of engine.reportHistory) {
-			entries.push({
-				at: report.timestamp,
-				label: `report v${report.version}${report.after ? ` · after ${report.after}` : ""}`,
-				text: report.text,
-			});
-		}
-		if (engine.reportHistory.length === 0 && engine.report) {
-			entries.push({ at: engine.endedAt ?? engine.startedAt, label: `report v${engine.reportVersion}`, text: engine.report });
-		}
-		entries.sort((left, right) => left.at - right.at);
-		const lines: string[] = [];
-		for (const entry of entries) {
-			lines.push(truncateToWidth(`${theme.fg("thinkingText", "✻")} ${theme.fg("muted", entry.label)}`, width));
-			const markdown = new Markdown(entry.text, 2, 0, getMarkdownTheme()).render(width);
-			lines.push(...markdown.map((line) => truncateToWidth(line, width)));
-			lines.push("");
-		}
-		return lines;
-	}
-
-	#liveLogLines(width: number): string[] {
-		const engine = this.#engine;
-		const kind = engine.current?.kind ?? "turn";
-		const hasText = engine.partial.length > 0;
-		const lines = [
-			truncateToWidth(
-				`${theme.fg("accent", spinnerGlyph())} ${theme.fg("muted", `live · ${KIND_LABEL[kind] ?? kind}`)} ${theme.fg("dim", hasText ? "responding" : "thinking…")}`,
-				width,
-			),
-		];
-		if (engine.partialThinking) lines.push(...this.#reasoningBody(engine.partialThinking, width));
-		if (hasText) {
-			const markdown = new Markdown(`${engine.partial}▌`, 2, 0, getMarkdownTheme()).render(width);
-			lines.push(...markdown.map((line) => truncateToWidth(line, width)));
-		}
-		lines.push("");
-		return lines;
-	}
-
-	#reasoningBody(text: string, width: number): string[] {
-		return wrapTextWithAnsi(text, Math.max(10, width - 4)).map((line) =>
-			truncateToWidth(theme.fg("thinkingText", `  ${line}`), width),
-		);
 	}
 
 	#renderDetails(width: number, rows: number): readonly string[] {

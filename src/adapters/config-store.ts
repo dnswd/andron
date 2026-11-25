@@ -1,7 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { DEFAULT_SETTINGS, THINKING_LEVELS, type SessionConfig, type ThinkingLevel } from "./types.ts";
+import { DEFAULT_SETTINGS, THINKING_LEVELS, type SessionConfig, type ThinkingLevel } from "../core/types.ts";
 
 export interface StoredConfig {
 	participants: SessionConfig["participants"];
@@ -10,12 +9,10 @@ export interface StoredConfig {
 	lastTopic: string;
 }
 
-export function andronDir(): string {
-	return process.env.ANDRON_HOME ? join(process.env.ANDRON_HOME) : join(homedir(), ".andron");
-}
-
-export function configPath(): string {
-	return join(andronDir(), "config.json");
+export interface ConfigStore {
+	readonly path: string;
+	load(): Promise<StoredConfig | null>;
+	save(config: StoredConfig): Promise<void>;
 }
 
 function isThinking(value: unknown): value is ThinkingLevel {
@@ -85,19 +82,26 @@ function sanitize(raw: unknown): StoredConfig | null {
 	};
 }
 
-export async function loadConfig(): Promise<StoredConfig | null> {
-	try {
-		const text = await readFile(configPath(), "utf8");
-		return sanitize(JSON.parse(text));
-	} catch {
-		return null;
-	}
-}
-
-export async function saveConfig(config: StoredConfig): Promise<void> {
-	const path = configPath();
-	await mkdir(dirname(path), { recursive: true });
-	const tmp = `${path}.${process.pid}.tmp`;
-	await writeFile(tmp, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600 });
-	await rename(tmp, path);
+/**
+ * Durable configuration adapter. The store accepts its base directory, so tests
+ * and embedders never depend on process-global environment.
+ */
+export function createConfigStore(homeDir: string): ConfigStore {
+	const path = join(homeDir, "config.json");
+	return {
+		path,
+		async load() {
+			try {
+				return sanitize(JSON.parse(await readFile(path, "utf8")));
+			} catch {
+				return null;
+			}
+		},
+		async save(config) {
+			await mkdir(dirname(path), { recursive: true });
+			const tmp = `${path}.${process.pid}.tmp`;
+			await writeFile(tmp, `${JSON.stringify(config, null, "\t")}\n`, { mode: 0o600 });
+			await rename(tmp, path);
+		},
+	};
 }

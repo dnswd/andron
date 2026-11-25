@@ -1,0 +1,65 @@
+import { MESSAGE_KIND_LABELS, type Phase, type SessionConfig, type TranscriptMessage } from "./types.ts";
+
+export interface SessionExport {
+	config: SessionConfig;
+	phase: Phase;
+	round: number;
+	reportVersion: number;
+	elapsedMs: number;
+	messages: readonly TranscriptMessage[];
+	notes: string;
+	report: string;
+	runtime?: ReadonlyMap<string, { quorum: boolean | null; approved: boolean }>;
+}
+
+function duration(ms: number): string {
+	const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+	const seconds = totalSeconds % 60;
+	const minutes = Math.floor(totalSeconds / 60) % 60;
+	const hours = Math.floor(totalSeconds / 3600);
+	const clock = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+	return hours > 0 ? `${hours}:${clock}` : clock;
+}
+
+/** User-facing Markdown export. Reasoning is included only in this artifact. */
+export function buildSessionMarkdown(input: SessionExport): string {
+	const lines: string[] = [];
+	const title = input.config.topic.trim().split("\n")[0] || "Multi-agent discussion";
+	lines.push(`# ${title}`, "");
+	lines.push(`- Mode: ${input.phase}`);
+	lines.push(`- Rounds: ${input.round}`);
+	lines.push(`- Report version: ${input.reportVersion}`);
+	lines.push(`- Elapsed: ${duration(input.elapsedMs)}`, "");
+	lines.push("## Participants");
+	for (const participant of input.config.participants) {
+		const runtime = input.runtime?.get(participant.id);
+		const flags: string[] = [];
+		if (runtime?.quorum) flags.push("quorum");
+		if (runtime?.approved) flags.push("approved");
+		lines.push(
+			`- ${participant.name} — ${participant.provider}/${participant.modelId} (thinking: ${participant.thinking})${flags.length ? ` [${flags.join(", ")}]` : ""}`,
+		);
+	}
+	if (input.config.mom) {
+		lines.push(
+			`- ${input.config.mom.name} — ${input.config.mom.provider}/${input.config.mom.modelId} (Minutes writer)`,
+		);
+	}
+	lines.push("", "## Transcript");
+	for (const message of input.messages) {
+		lines.push("", `### ${message.authorName} — ${MESSAGE_KIND_LABELS[message.kind] ?? message.kind}`, "");
+		if (message.thinking) {
+			lines.push("> **Private reasoning** (visible only to you; never shared with other agents)", "");
+			for (const line of message.thinking.split("\n")) lines.push(`> ${line}`);
+			lines.push("");
+		}
+		lines.push(message.content);
+	}
+	if (input.notes) {
+		lines.push("", "## Private Minutes", "", input.notes);
+	}
+	if (input.report) {
+		lines.push("", `## Final Report (v${input.reportVersion})`, "", input.report);
+	}
+	return `${lines.join("\n")}\n`;
+}

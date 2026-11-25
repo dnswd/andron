@@ -1,0 +1,90 @@
+import { getMarkdownTheme, Markdown, theme, truncateToWidth, wrapTextWithAnsi } from "@oh-my-pi/pi-tui";
+import type { DiscussionEngine } from "../../core/engine.ts";
+import { MESSAGE_KIND_LABELS, type ParticipantConfig } from "../../core/types.ts";
+import { spinnerGlyph } from "../components/chrome.ts";
+
+export function timestamp(ms: number): string {
+	const date = new Date(ms);
+	return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+/** Dim private-reasoning block above a committed answer. */
+export function thinkingLines(text: string, width: number): string[] {
+	const label = `  ${theme.fg("thinkingText", "✻ thinking")} ${theme.fg("dim", `· ${text.length} chars · private`)}`;
+	const body = wrapTextWithAnsi(text, Math.max(10, width - 4)).map((line) => theme.fg("dim", `  ${line}`));
+	return [truncateToWidth(label, width), ...body];
+}
+
+/** Every turn a participant emitted: reasoning plus full public output. */
+export function participantLogLines(engine: DiscussionEngine, participant: ParticipantConfig, width: number): string[] {
+	const lines: string[] = [];
+	for (const message of engine.messages) {
+		if (message.authorId !== participant.id) continue;
+		const quorum =
+			message.quorum === true ? theme.fg("success", " · Q") : message.quorum === false ? theme.fg("dim", " · no Q") : "";
+		const label = `${theme.fg("thinkingText", "✻")} ${theme.fg("muted", MESSAGE_KIND_LABELS[message.kind] ?? message.kind)} ${theme.fg("dim", `· ${timestamp(message.timestamp)}`)}${quorum}`;
+		lines.push(truncateToWidth(label, width));
+		if (message.thinking) lines.push(...reasoningBody(message.thinking, width));
+		if (message.content.trim()) {
+			const markdown = new Markdown(message.content, 2, 0, getMarkdownTheme()).render(width);
+			lines.push(...markdown.map((line) => truncateToWidth(line, width)));
+		}
+		lines.push("");
+	}
+	return lines;
+}
+
+/** Minutes writer history: every notes update and every report draft/revision. */
+export function momLogLines(engine: DiscussionEngine, width: number): string[] {
+	const entries: Array<{ at: number; label: string; text: string }> = [];
+	for (const note of engine.notesHistory) {
+		entries.push({ at: note.timestamp ?? 0, label: `notes · round ${note.round}`, text: note.text });
+	}
+	if (entries.length === 0 && engine.notes) {
+		entries.push({ at: engine.startedAt, label: `notes · round ${Math.max(1, engine.round)}`, text: engine.notes });
+	}
+	for (const report of engine.reportHistory) {
+		entries.push({
+			at: report.timestamp,
+			label: `report v${report.version}${report.after ? ` · after ${report.after}` : ""}`,
+			text: report.text,
+		});
+	}
+	if (engine.reportHistory.length === 0 && engine.report) {
+		entries.push({ at: engine.endedAt ?? engine.startedAt, label: `report v${engine.reportVersion}`, text: engine.report });
+	}
+	entries.sort((left, right) => left.at - right.at);
+	const lines: string[] = [];
+	for (const entry of entries) {
+		lines.push(truncateToWidth(`${theme.fg("thinkingText", "✻")} ${theme.fg("muted", entry.label)}`, width));
+		const markdown = new Markdown(entry.text, 2, 0, getMarkdownTheme()).render(width);
+		lines.push(...markdown.map((line) => truncateToWidth(line, width)));
+		lines.push("");
+	}
+	return lines;
+}
+
+/** Tail of the currently generating speaker's log. */
+export function liveLogLines(engine: DiscussionEngine, width: number): string[] {
+	const kind = engine.current?.kind ?? "discussion";
+	const hasText = engine.partial.length > 0;
+	const lines = [
+		truncateToWidth(
+			`${theme.fg("accent", spinnerGlyph())} ${theme.fg("muted", `live · ${MESSAGE_KIND_LABELS[kind] ?? kind}`)} ${theme.fg("dim", hasText ? "responding" : "thinking…")}`,
+			width,
+		),
+	];
+	if (engine.partialThinking) lines.push(...reasoningBody(engine.partialThinking, width));
+	if (hasText) {
+		const markdown = new Markdown(`${engine.partial}▌`, 2, 0, getMarkdownTheme()).render(width);
+		lines.push(...markdown.map((line) => truncateToWidth(line, width)));
+	}
+	lines.push("");
+	return lines;
+}
+
+export function reasoningBody(text: string, width: number): string[] {
+	return wrapTextWithAnsi(text, Math.max(10, width - 4)).map((line) =>
+		truncateToWidth(theme.fg("thinkingText", `  ${line}`), width),
+	);
+}

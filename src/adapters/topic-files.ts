@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { TopicAttachment } from "./types.ts";
+import { mentionPaths } from "../core/mentions.ts";
+import type { TopicAttachment } from "../core/types.ts";
 
 const MAX_FILE_BYTES = 65_536;
 const MAX_TOTAL_BYTES = 262_144;
@@ -21,8 +22,6 @@ const SKIP_DIRS = new Set([
 	".venv",
 	"__pycache__",
 ]);
-
-const MENTION = /@(?:"([^"\n]+)"|([A-Za-z0-9._/-]+))/g;
 
 async function walk(root: string, dir: string, depth: number, output: string[]): Promise<void> {
 	if (depth > MAX_DEPTH || output.length >= MAX_FILES) return;
@@ -50,23 +49,6 @@ export async function listMentionFiles(root: string): Promise<string[]> {
 	const output: string[] = [];
 	await walk(root, root, 0, output);
 	return output.sort((left, right) => left.localeCompare(right));
-}
-
-function mentionPaths(topic: string): string[] {
-	const seen = new Set<string>();
-	const paths: string[] = [];
-	for (const match of topic.matchAll(MENTION)) {
-		const raw = (match[1] ?? match[2] ?? "").trim();
-		if (!raw) continue;
-		const candidates = [raw, raw.replace(/[.,;:!?)\]]+$/, "")];
-		for (const candidate of candidates) {
-			if (!candidate || seen.has(candidate)) continue;
-			seen.add(candidate);
-			paths.push(candidate);
-			break;
-		}
-	}
-	return paths;
 }
 
 /**

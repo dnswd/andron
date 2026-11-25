@@ -1,6 +1,6 @@
 import { matchesKey, theme, type Component, type TUI } from "@oh-my-pi/pi-tui";
-import type { PersistedSessionState } from "../types.ts";
-import { fit, hintLine, padRight, rule } from "./chrome.ts";
+import type { PersistedSessionState } from "../../core/types.ts";
+import { fit, hintLine, padRight, rule } from "../components/chrome.ts";
 
 export interface SessionsCallbacks {
 	onOpen(state: PersistedSessionState): void;

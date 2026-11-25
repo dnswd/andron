@@ -1,15 +1,27 @@
 #!/usr/bin/env bun
 import { initTheme, ProcessTerminal, TUI } from "@oh-my-pi/pi-tui";
-import { loadConfig } from "./config-store.ts";
-import { loadCatalog } from "./models.ts";
-import { flushSession, listSessions, migrateLegacySession } from "./session-store.ts";
+import { createPromptLibrary } from "./adapters/prompt-library.ts";
+import { createConfigStore } from "./adapters/config-store.ts";
+import { andronDir } from "./home.ts";
+import { loadCatalog } from "./adapters/catalog.ts";
+import { createSessionStore } from "./adapters/session-store.ts";
 import { App } from "./ui/app.ts";
 
 async function main(): Promise<void> {
 	process.stdout.write("Loading models…\n");
 	const cwd = process.cwd();
-	await migrateLegacySession(cwd);
-	const [catalog, stored, sessions] = await Promise.all([loadCatalog(), loadConfig(), listSessions(cwd)]);
+	const home = andronDir();
+	const stores = {
+		config: createConfigStore(home),
+		sessions: createSessionStore(home),
+		prompts: createPromptLibrary(home),
+	};
+	await stores.sessions.migrateLegacy(cwd);
+	const [catalog, stored, sessions] = await Promise.all([
+		loadCatalog(),
+		stores.config.load(),
+		stores.sessions.list(cwd),
+	]);
 	if (catalog.options.length === 0) {
 		process.stderr.write(
 			"No authenticated chat models found. Configure credentials for OMP (for example with `omp /login`) and retry.\n",
@@ -19,7 +31,7 @@ async function main(): Promise<void> {
 	}
 	await initTheme();
 	const ui = new TUI(new ProcessTerminal());
-	const app = new App(ui, catalog, stored, sessions);
+	const app = new App(ui, catalog, stores, stored, sessions);
 	const overlay = ui.showOverlay(app, {
 		fullscreen: true,
 		anchor: "top-left",
@@ -33,7 +45,7 @@ async function main(): Promise<void> {
 	try {
 		await app.run();
 	} finally {
-		await flushSession();
+		await stores.sessions.flush();
 		overlay.hide();
 		ui.stop();
 	}

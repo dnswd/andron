@@ -1,0 +1,534 @@
+import { describe, expect, test } from "bun:test";
+import { DiscussionEngine } from "../../src/core/engine.ts";
+import type { TurnRequest, TurnResult, TurnRunner } from "../../src/core/turn-runner.ts";
+import {
+	DEFAULT_SETTINGS,
+	emptyUsage,
+	type PersistedSessionState,
+	type SessionConfig,
+	type ThinkingLevel,
+	type TranscriptMessage,
+} from "../../src/core/types.ts";
+
+const ada = { id: "ada", name: "Ada", provider: "p", modelId: "m", thinking: "low" as ThinkingLevel };
+const bob = { id: "bob", name: "Bob", provider: "p", modelId: "m", thinking: "off" as ThinkingLevel };
+
+function config(overrides: Partial<SessionConfig> = {}): SessionConfig {
+	return {
+		topic: "TOPIC",
+		participants: [ada, bob],
+		mom: { name: "Minutes", provider: "p", modelId: "m" },
+		settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3 },
+		...overrides,
+	};
+}
+
+class ScriptedRunner implements TurnRunner {
+	requests: TurnRequest[] = [];
+	thinkingRequests: Array<[string, string, ThinkingLevel]> = [];
+	#results: TurnResult[];
+	#gates = new Map<number, Promise<void>>();
+	#firstRequest = Promise.withResolvers<void>();
+	private readonly resolveFirst: () => void;
+
+	constructor(results: TurnResult[], gates: Record<number, Promise<void>> = {}) {
+		this.#results = results.slice();
+		this.resolveFirst = this.#firstRequest.resolve;
+		for (const [index, gate] of Object.entries(gates)) this.#gates.set(Number(index), gate);
+	}
+
+	waitForFirstRequest(): Promise<void> {
+		return this.#firstRequest.promise;
+	}
+
+	async run(request: TurnRequest): Promise<TurnResult> {
+		const index = this.requests.length;
+		this.requests.push(request);
+		this.resolveFirst();
+		const gate = this.#gates.get(index);
+		if (gate) await gate;
+		const result = this.#results.shift();
+		if (!result) return { status: "error", error: "no scripted result" };
+		if (result.status === "ok") {
+			request.onDelta(result.text);
+			if (result.thinking) request.onThinking(result.thinking);
+		}
+		return result;
+	}
+
+	effectiveThinking(provider: string, modelId: string, requested: ThinkingLevel): ThinkingLevel {
+		this.thinkingRequests.push([provider, modelId, requested]);
+		return requested;
+	}
+}
+
+class AbortAwareRunner implements TurnRunner {
+	requests: TurnRequest[] = [];
+	#results: TurnResult[];
+	#firstRequest = Promise.withResolvers<void>();
+
+	constructor(results: TurnResult[]) {
+		this.#results = results.slice();
+	}
+
+	waitForFirstRequest(): Promise<void> {
+		return this.#firstRequest.promise;
+	}
+
+	async run(request: TurnRequest): Promise<TurnResult> {
+		const index = this.requests.length;
+		this.requests.push(request);
+		this.#firstRequest.resolve();
+		if (index === 0) {
+			await new Promise<void>((resolve) => {
+				if (request.signal.aborted) return resolve();
+				request.signal.addEventListener("abort", () => resolve(), { once: true });
+			});
+			return { status: "aborted" };
+		}
+		const result = this.#results.shift();
+		if (!result) return { status: "error", error: "no scripted result" };
+		if (result.status === "ok") request.onDelta(result.text);
+		return result;
+	}
+
+	effectiveThinking(_provider: string, _modelId: string, requested: ThinkingLevel): ThinkingLevel {
+		return requested;
+	}
+}
+
+class ThrowingRunner implements TurnRunner {
+	async run(): Promise<TurnResult> {
+		throw new Error("RUNNER_THROW");
+	}
+
+	effectiveThinking(_provider: string, _modelId: string, requested: ThinkingLevel): ThinkingLevel {
+		return requested;
+	}
+}
+
+function ok(text: string, thinking = ""): TurnResult {
+	return {
+		status: "ok",
+		text,
+		thinking,
+		usage: { input: 10, output: 5, totalTokens: 15, cost: 0.001 },
+	};
+}
+
+function message(partial: Partial<TranscriptMessage>): TranscriptMessage {
+	return {
+		id: 1,
+		role: "agent",
+		authorId: "ada",
+		authorName: "Ada",
+		kind: "discussion",
+		content: "",
+		timestamp: 1,
+		...partial,
+	};
+}
+
+describe("DiscussionEngine", () => {
+	test("runs discussion, notes, report, and reviews to consensus", async () => {
+		const runner = new ScriptedRunner([
+			ok("ada answer\n<QUORUM>TRUE</QUORUM>", "ADA_SECRET"),
+			ok("bob answer\n<QUORUM>TRUE</QUORUM>", "BOB_SECRET"),
+			ok("NOTES_ONE"),
+			ok("REPORT_ONE"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(engine.messages.slice(0, 3).map((entry) => entry.authorName)).toEqual(["You", "Ada", "Bob"]);
+		expect(engine.messages.filter((entry) => entry.kind === "review")).toHaveLength(2);
+		expect(engine.notes).toBe("NOTES_ONE");
+		expect(engine.report).toBe("REPORT_ONE");
+		expect(engine.reportVersion).toBe(1);
+		expect([...engine.approved].sort()).toEqual(["ada", "bob"]);
+		expect(runner.requests.map((request) => request.kind)).toEqual([
+			"discussion",
+			"discussion",
+			"notes",
+			"report",
+			"review",
+			"review",
+		]);
+		expect(runner.requests.map((request) => request.participantId)).toEqual([
+			"ada",
+			"bob",
+			"mom",
+			"mom",
+			"ada",
+			"bob",
+		]);
+		expect(runner.requests[1]?.prompt).not.toContain("ADA_SECRET");
+		expect(runner.requests[4]?.prompt).not.toContain("ADA_SECRET");
+		expect(runner.requests[4]?.prompt).not.toContain("BOB_SECRET");
+	});
+
+	test("interleaves revisions and requires a clean approval pass", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT_V1"),
+			ok("fix section two"),
+			ok("REPORT_V2"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(engine.report).toBe("REPORT_V2");
+		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
+		expect(engine.reportHistory[1]?.after).toBe("Ada");
+		expect(runner.requests.map((request) => request.kind)).toEqual([
+			"discussion",
+			"discussion",
+			"notes",
+			"report",
+			"review",
+			"revision",
+			"review",
+			"review",
+		]);
+	});
+
+	test("steering resets consensus and reaches the next speaker", async () => {
+		const gate = Promise.withResolvers<void>();
+		const runner = new ScriptedRunner(
+			[
+				ok("<QUORUM>TRUE</QUORUM>"),
+				ok("<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES"),
+				ok("REPORT"),
+				ok("<APPROVED>"),
+				ok("<APPROVED>"),
+			],
+			{ 0: gate.promise },
+		);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "queue" } }),
+			runner,
+		);
+		const done = engine.start();
+		await runner.waitForFirstRequest();
+
+		engine.steer("STEER_MARKER");
+		gate.resolve();
+		await done;
+
+		expect(runner.requests[1]?.prompt).toContain("STEER_MARKER");
+		expect(runner.requests[1]?.prompt).toContain("USER STEERING");
+		expect(engine.messages.some((entry) => entry.kind === "steer" && entry.content === "STEER_MARKER")).toBe(true);
+		expect(engine.phase).toBe("completed");
+	});
+
+	test("interrupt steering aborts the in-flight turn and re-runs the same speaker", async () => {
+		const runner = new AbortAwareRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "interrupt" } }),
+			runner,
+		);
+		const done = engine.start();
+		await runner.waitForFirstRequest();
+
+		engine.steer("STEER_NOW");
+		await done;
+
+		expect(runner.requests[0]?.signal.aborted).toBe(true);
+		expect(runner.requests[1]?.participantId).toBe("ada");
+		expect(runner.requests[1]?.prompt).toContain("STEER_NOW");
+		expect(engine.phase).toBe("completed");
+	});
+
+	test("a failed participant abstains and the round cap forces the report", async () => {
+		const runner = new ScriptedRunner([
+			{ status: "error", error: "BOOM" },
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 2 } }),
+			runner,
+		);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(engine.messages.some((entry) => entry.content.includes("BOOM"))).toBe(true);
+		expect(runner.requests[3]?.system).toContain("round cap was reached");
+		expect(engine.runtime.get("ada")?.status).toBe("idle");
+	});
+
+	test("three consecutive model failures stop the session", async () => {
+		const error = { status: "error" as const, error: "BOOM" };
+		const runner = new ScriptedRunner([
+			error,
+			error,
+			ok("NOTES"),
+			ok("REPORT"),
+			error,
+		]);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 2 } }),
+			runner,
+		);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("stopped");
+		expect(engine.messages.some((entry) => entry.content.includes("Three consecutive model failures"))).toBe(true);
+	});
+
+	test("notes failure is non-fatal and does not block reporting", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			{ status: "error", error: "NOTES_DOWN" },
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(engine.notes).toBe("");
+		expect(engine.report).toBe("REPORT");
+	});
+
+	test("report draft failure stops the session with a visible message", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			{ status: "error", error: "WRITER_DOWN" },
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("stopped");
+		expect(engine.messages.some((entry) => entry.content.includes("WRITER_DOWN"))).toBe(true);
+	});
+
+	test("report pass cap finalizes the latest draft with a warning", async () => {
+		const warnings: string[] = [];
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT_V1"),
+			ok("fix it"),
+			ok("REPORT_V2"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 1 } }),
+			runner,
+		);
+		engine.subscribe((event) => {
+			if (event.type === "notice" && event.level === "warning") warnings.push(event.text);
+		});
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(engine.report).toBe("REPORT_V2");
+		expect(warnings.some((text) => text.includes("Report pass cap"))).toBe(true);
+	});
+
+	test("stop aborts the in-flight turn and ends as stopped", async () => {
+		const runner = new AbortAwareRunner([]);
+		const engine = new DiscussionEngine(config(), runner);
+		const done = engine.start();
+		await runner.waitForFirstRequest();
+
+		engine.stop();
+		await done;
+
+		expect(engine.phase).toBe("stopped");
+		expect(runner.requests[0]?.signal.aborted).toBe(true);
+		expect(runner.requests).toHaveLength(1);
+	});
+
+	test("snapshots survive JSON round-trips and restore runtime usage", async () => {
+		const runner = new ScriptedRunner([
+			ok("a\n<QUORUM>TRUE</QUORUM>", "THINK_A"),
+			ok("b\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+		await engine.start();
+
+		const restored = new DiscussionEngine(
+			config(),
+			new ScriptedRunner([]),
+			JSON.parse(JSON.stringify(engine.snapshot())) as PersistedSessionState,
+		);
+		const snapshot = restored.snapshot();
+
+		expect(snapshot.phase).toBe("completed");
+		expect(snapshot.messages).toEqual(engine.messages);
+		expect(snapshot.reportHistory).toEqual(engine.reportHistory);
+		expect([...snapshot.approved].sort()).toEqual(["ada", "bob"]);
+		expect(snapshot.runtime.ada?.usage.turns).toBe(2);
+		expect(snapshot.runtime.ada?.usage.total).toBe(30);
+	});
+
+	test("review failures advance the reviewer and stop after three consecutive failures", async () => {
+		const error = { status: "error" as const, error: "REVIEW_DOWN" };
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			error,
+			error,
+			error,
+		]);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3 } }),
+			runner,
+		);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("stopped");
+		expect(engine.messages.filter((entry) => entry.content.includes("could not review")).length).toBeGreaterThan(0);
+		expect(runner.requests.filter((request) => request.kind === "review")).toHaveLength(3);
+	});
+
+	test("a thrown runner error becomes a visible turn failure", async () => {
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 1 } }),
+			new ThrowingRunner(),
+		);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("stopped");
+		expect(engine.messages.some((entry) => entry.content.includes("RUNNER_THROW"))).toBe(true);
+	});
+
+	test("exposes elapsed time and aggregate usage", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+		await engine.start();
+
+		expect(engine.totalUsage).toEqual({ input: 40, output: 20, total: 60, cost: 0.004, turns: 4 });
+		expect(engine.startedAt).toBeGreaterThan(0);
+		expect(engine.endedAt).toBeGreaterThanOrEqual(engine.startedAt);
+		expect(engine.elapsedMs).toBeGreaterThanOrEqual(0);
+	});
+
+	test("rejects invalid start configurations and empty resumes", async () => {
+		const runner = new ScriptedRunner([]);
+		expect(() => new DiscussionEngine(config({ topic: " " }), runner).start()).toThrow("topic is empty");
+		expect(() => new DiscussionEngine(config({ participants: [ada] }), runner).start()).toThrow("two participants");
+		expect(() => new DiscussionEngine(config({ mom: null }), runner).start()).toThrow("Minutes writer");
+		expect(() => new DiscussionEngine(config(), runner).resume()).toThrow("nothing to resume");
+	});
+
+	test("steering after completion is ignored", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+		await engine.start();
+		const count = engine.messages.length;
+
+		engine.steer("too late");
+
+		expect(engine.messages.length).toBe(count);
+	});
+
+	test("effectiveThinking preserves off and delegates model clamps", () => {
+		const runner = new ScriptedRunner([]);
+		const engine = new DiscussionEngine(config(), runner);
+
+		expect(engine.effectiveThinking({ ...ada, thinking: "off" })).toBe("off");
+		expect(runner.thinkingRequests).toEqual([]);
+		expect(engine.effectiveThinking(ada)).toBe("low");
+		expect(runner.thinkingRequests).toEqual([["p", "m", "low"]]);
+	});
+
+	test("resumes from a persisted review cursor", async () => {
+		const snapshot: PersistedSessionState = {
+			version: 1,
+			id: "session-1",
+			cwd: process.cwd(),
+			savedAt: Date.now(),
+			config: config(),
+			phase: "reporting",
+			round: 1,
+			messages: [
+				message({ role: "user", authorId: null, authorName: "You", content: "TOPIC" }),
+				message({ id: 2, content: "ada answer" }),
+				message({ id: 3, authorId: "bob", authorName: "Bob", content: "bob answer" }),
+			],
+			notes: "NOTES",
+			notesHistory: [{ round: 1, text: "NOTES" }],
+			report: "REPORT",
+			reportVersion: 1,
+			reportHistory: [{ version: 1, text: "REPORT", timestamp: 1 }],
+			currentIndex: 2,
+			reviewIndex: 1,
+			pass: 0,
+			approved: ["ada"],
+			pendingRevision: null,
+			pendingReportDraft: false,
+			quorumReached: true,
+			runtime: {
+				ada: { quorum: true, approved: true, usage: emptyUsage() },
+				bob: { quorum: true, approved: false, usage: emptyUsage() },
+			},
+			startedAt: 1,
+			endedAt: null,
+		};
+		const runner = new ScriptedRunner([ok("<APPROVED>")]);
+		const engine = new DiscussionEngine(config(), runner, snapshot);
+
+		await engine.resume();
+
+		expect(engine.phase).toBe("completed");
+		expect(runner.requests).toHaveLength(1);
+		expect(runner.requests[0]?.participantId).toBe("bob");
+		expect(runner.requests[0]?.kind).toBe("review");
+	});
+});

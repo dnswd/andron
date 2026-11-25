@@ -135,21 +135,38 @@ Returning to the session list from a run (`ctrl+q` → `r`) preserves the sessio
 
 Participant failure handling: each turn retries once; a failed participant abstains for that turn. Three consecutive failures stop the session with an error.
 
+## Development
+
+```sh
+bun test        # core + adapter specs
+bun run check   # tests + typecheck
+```
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for layering rules, seams, and the change recipes.
+
 ## Code map
 
 | Path | Responsibility |
 | --- | --- |
-| `src/index.ts` | CLI bootstrap: catalog, theme, alt-screen TUI |
-| `src/engine.ts` | Explicit step state machine, streaming turns, quorum/approval tracking |
-| `src/prompts.ts` | Prompt construction and `<QUORUM>` / `<APPROVED>` parsing |
-| `src/models.ts` | OMP auth + model registry, authenticated chat models |
-| `src/session-store.ts` | Per-folder session snapshots, listing, deletion, legacy migration |
-| `src/prompt-files.ts` | Prompt-library listing, validation, and per-session resolution |
-| `src/config-store.ts` | `~/.andron/config.json` (or `$ANDRON_HOME`) |
-| `src/ui/setup-screen.ts` | Roster setup, participant form, model picker, topic editor, settings |
-| `src/ui/resume-screen.ts` | Crash-recovery screen with resume point |
-| `src/ui/discussion-screen.ts` | Live roster, transcript, Minutes/report/detail panes, export |
-| `src/ui/*` | Small TUI primitives (chrome, modal frame, text buffers) |
+| `src/index.ts` | Composition root: stores, catalog, runner, TUI |
+| `src/core/engine.ts` | Discussion → notes → report → review state machine |
+| `src/core/prompts.ts` | Prompt construction and `<QUORUM>` / `<APPROVED>` parsing |
+| `src/core/mentions.ts` | `@path` parsing and prompt attachment rendering |
+| `src/core/export.ts` | Markdown session export |
+| `src/core/types.ts` | Domain types and persisted snapshot |
+| `src/core/turn-runner.ts` | Provider seam used by the engine |
+| `src/adapters/pi-turn-runner.ts` | pi-ai streaming, credentials, retries, usage |
+| `src/adapters/catalog.ts` | OMP auth + authenticated chat models |
+| `src/adapters/session-store.ts` | Per-folder session snapshots, listing, deletion, migration |
+| `src/adapters/config-store.ts` | `~/.andron/config.json` (or `$ANDRON_HOME`) |
+| `src/adapters/prompt-library.ts` | Linked prompt files and per-session resolution |
+| `src/adapters/topic-files.ts` | Workspace file walk and mention resolution |
+| `src/ui/app.ts` | Screen transitions and session lifecycle |
+| `src/ui/setup/` | Setup screen, participant form, pickers, overlays |
+| `src/ui/discussion/` | Discussion screen and per-speaker agent log |
+| `src/ui/sessions/` | Folder session browser |
+| `src/ui/components/` | Shared TUI primitives |
+| `tests/` | Core and adapter specs at public seams |
 
 ## Configuration
 

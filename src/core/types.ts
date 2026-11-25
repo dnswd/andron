@@ -14,6 +14,16 @@ export type MessageRole = "user" | "agent" | "mom" | "system";
 
 export type MessageKind = TurnKind | "steer" | "system";
 
+export const MESSAGE_KIND_LABELS: Record<MessageKind, string> = {
+	discussion: "discussion",
+	notes: "minutes",
+	report: "report",
+	review: "review",
+	revision: "revision",
+	steer: "steering",
+	system: "system",
+};
+
 export type SteerBehavior = "interrupt" | "queue";
 
 export interface ParticipantConfig {
@@ -70,6 +80,14 @@ export interface UsageTotals {
 	total: number;
 	cost: number;
 	turns: number;
+}
+
+/** Provider usage for one turn, normalized away from provider payloads. */
+export interface ModelUsage {
+	input: number;
+	output: number;
+	totalTokens: number;
+	cost: number;
 }
 
 export interface ParticipantRuntime {

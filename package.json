@@ -10,7 +10,9 @@
   "scripts": {
     "start": "bun src/index.ts",
     "dev": "bun src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "check": "bun test && tsc --noEmit"
   },
   "dependencies": {
     "@oh-my-pi/pi-ai": "19.1.1",
@@ -18,6 +20,7 @@
     "@oh-my-pi/pi-tui": "19.1.1"
   },
   "devDependencies": {
+    "@types/bun": "^1.4.5",
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0"
   },
