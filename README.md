@@ -12,6 +12,12 @@ The UI is built directly on `@oh-my-pi/pi-tui` — the same renderer and compone
 ## Run
 
 ```sh
+nix run          # build and launch the app in one step
+```
+
+For development:
+
+```sh
 nix develop
 bun install
 bun start
