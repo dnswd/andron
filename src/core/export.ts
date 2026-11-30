@@ -1,3 +1,4 @@
+import { toolDurationLabel, toolInputDetail, toolOutputPreview, toolStatus } from "./tool-preview.ts";
 import {
 	MESSAGE_KIND_LABELS,
 	type Phase,
@@ -57,12 +58,12 @@ export function buildSessionMarkdown(input: SessionExport): string {
 		if (runtime?.quorum) flags.push("quorum");
 		if (runtime?.approved) flags.push("approved");
 		lines.push(
-			`- ${participant.name} — ${participant.provider}/${participant.modelId} (thinking: ${participant.thinking})${flags.length ? ` [${flags.join(", ")}]` : ""}${usageSuffix(runtime?.usage)}`,
+			`- ${participant.name} — ${participant.provider}/${participant.modelId} (thinking: ${participant.thinking})${flags.length ? ` [${flags.join(", ")}]` : ""}${usageSuffix(runtime?.usage)} — tools: ${participant.tools?.length ? participant.tools.join(", ") : "none"}`,
 		);
 	}
 	if (input.config.mom) {
 		lines.push(
-			`- ${input.config.mom.name} — ${input.config.mom.provider}/${input.config.mom.modelId} (Minutes writer)${usageSuffix(input.momUsage)}`,
+			`- ${input.config.mom.name} — ${input.config.mom.provider}/${input.config.mom.modelId} (Minutes writer)${usageSuffix(input.momUsage)} — tools: none`,
 		);
 	}
 	lines.push("", "## Transcript");
@@ -71,6 +72,21 @@ export function buildSessionMarkdown(input: SessionExport): string {
 		if (message.thinking) {
 			lines.push("> **Private reasoning** (visible only to you; never shared with other agents)", "");
 			for (const line of message.thinking.split("\n")) lines.push(`> ${line}`);
+			lines.push("");
+		}
+		if (message.toolCalls?.length) {
+			lines.push("**Tool calls**", "");
+			for (const call of message.toolCalls) {
+				const duration = toolDurationLabel(call);
+				const status = toolStatus(call);
+				lines.push(
+					`- \`${call.name}\` · ${status}${duration ? ` · ${duration}` : ""} · args: \`${toolInputDetail(call.input, 500)}\``,
+				);
+				const body = call.error ?? call.output;
+				if (body) {
+					lines.push("", `  ${call.error ? "error" : "output"}:`, "", "```text", toolOutputPreview(body, 6, 800), "```");
+				}
+			}
 			lines.push("");
 		}
 		lines.push(message.content);

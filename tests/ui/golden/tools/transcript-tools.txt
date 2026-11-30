@@ -1,0 +1,25 @@
+◈ ANDRON · ⠋ discussion · round 2 · quorum 1/2                           1:02:03 · 150 tok · $0.0010
+  Tool visibility fixture
+── PARTICIPANTS ────────────────│You · discussion · 14:02
+1/2 quorum · 150 tok            │ TOPIC
+ ◉ Ada  Q                       │
+    model-1 · low               │Ada · discussion · 14:02 · 2 tools
+    150 tok · $0.0010           │  ✻ thinking · 16 chars · private
+ ○ Bob                          │  PRIVATE_THINKING
+    model-2 · off               │⚙ read · ok · 12ms {"path":"src/core/engine.ts","apiKey":"[redacte…
+    0 tok · —                   │  line one
+                                │  line two
+── MINUTES ─────────────────────│  line three
+○ Minutes                       │  …
+    fixture/model-mom · waiting │⚙ read · error · 1ms {"path":"missing.txt"}
+    0 tok · —                   │  ENOENT: missing.txt
+                                │ ANSWER_AFTER_TOOLS
+tab roster · ctrl+n notes · ctr…│
+                                │Bob · discussion · 14:02
+                                │ Bob response
+                                │
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+╰─ _pi:c▏                                          Steer the discussion…  enter sends · ctrl+j newline ─╯
+
+tab roster · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r report · ctrl+s export · ctrl+…
+<<<END>>>

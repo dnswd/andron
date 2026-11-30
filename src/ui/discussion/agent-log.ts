@@ -2,6 +2,7 @@ import { getMarkdownTheme, Markdown, theme, truncateToWidth, wrapTextWithAnsi } 
 import type { DiscussionEngine } from "../../core/engine.ts";
 import { MESSAGE_KIND_LABELS, type ParticipantConfig } from "../../core/types.ts";
 import { spinnerGlyph } from "../components/chrome.ts";
+import { logToolCallLines } from "./tool-call.ts";
 
 export function timestamp(ms: number): string {
 	const date = new Date(ms);
@@ -25,6 +26,7 @@ export function participantLogLines(engine: DiscussionEngine, participant: Parti
 		const label = `${theme.fg("thinkingText", "✻")} ${theme.fg("muted", MESSAGE_KIND_LABELS[message.kind] ?? message.kind)} ${theme.fg("dim", `· ${timestamp(message.timestamp)}`)}${quorum}`;
 		lines.push(truncateToWidth(label, width));
 		if (message.thinking) lines.push(...reasoningBody(message.thinking, width));
+		for (const call of message.toolCalls ?? []) lines.push(...logToolCallLines(call, width));
 		if (message.content.trim()) {
 			const markdown = new Markdown(message.content, 2, 0, getMarkdownTheme()).render(width);
 			lines.push(...markdown.map((line) => truncateToWidth(line, width)));
@@ -75,6 +77,7 @@ export function liveLogLines(engine: DiscussionEngine, width: number): string[] 
 		),
 	];
 	if (engine.partialThinking) lines.push(...reasoningBody(engine.partialThinking, width));
+	for (const call of engine.liveToolCalls) lines.push(...logToolCallLines(call, width));
 	if (hasText) {
 		const markdown = new Markdown(`${engine.partial}▌`, 2, 0, getMarkdownTheme()).render(width);
 		lines.push(...markdown.map((line) => truncateToWidth(line, width)));

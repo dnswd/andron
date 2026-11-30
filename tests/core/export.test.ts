@@ -96,6 +96,68 @@ describe("session export", () => {
 		expect(markdown).toContain("## Final Report");
 	});
 
+	test("includes tool policies and redacted tool calls", () => {
+		const participant = {
+			id: "ada",
+			name: "Ada",
+			provider: "p",
+			modelId: "m",
+			thinking: "high" as const,
+			tools: ["read", "bash"],
+		};
+		const markdown = buildSessionMarkdown({
+			...input,
+			config: {
+				...input.config,
+				participants: [participant],
+			},
+			messages: [
+				...messages,
+				{
+					id: 3,
+					role: "agent",
+					authorId: "ada",
+					authorName: "Ada",
+					kind: "review",
+					content: "TOOL_TURN",
+					timestamp: 3,
+					toolCalls: [
+						{
+							id: "tool-1",
+							name: "read",
+							input: { path: "a.txt", apiKey: "API_SECRET_VALUE", nested: { token: "TOKEN_VALUE" } },
+							output: `${"line\n".repeat(200)}TAIL`,
+							startedAt: 1,
+							endedAt: 12,
+						},
+						{
+							id: "tool-2",
+							name: "read",
+							input: { path: "missing.txt" },
+							error: "TOOL_FAILED",
+							startedAt: 13,
+							endedAt: 15,
+						},
+					],
+				},
+			],
+		});
+
+		expect(markdown).toContain("— tools: read, bash");
+		expect(markdown).toContain("(Minutes writer)");
+		expect(markdown).toContain("— tools: none");
+		expect(markdown).toContain("**Tool calls**");
+		expect(markdown).toContain("`read` · ok · 11ms");
+		expect(markdown).toContain("`read` · error · 2ms");
+		expect(markdown).toContain("[redacted]");
+		expect(markdown).not.toContain("API_SECRET_VALUE");
+		expect(markdown).not.toContain("TOKEN_VALUE");
+		expect(markdown).toContain("output:");
+		expect(markdown).toContain("error:");
+		expect(markdown).toContain("TOOL_FAILED");
+		expect(markdown).toContain("…");
+	});
+
 	test("includes participant and writer usage", () => {
 		const markdown = buildSessionMarkdown({
 			...input,

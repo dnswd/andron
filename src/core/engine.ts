@@ -36,6 +36,8 @@ export type EngineEvent =
 	| { type: "participant"; participantId: string }
 	| { type: "turn_start"; participantId: string; kind: TurnKind }
 	| { type: "delta"; participantId: string; kind: TurnKind; delta: string }
+	| { type: "tool_start"; call: ToolCallRecord }
+	| { type: "tool_end"; call: ToolCallRecord }
 	| { type: "turn_end"; participantId: string; kind: TurnKind }
 	| { type: "message"; message: TranscriptMessage }
 	| { type: "notes"; text: string }
@@ -119,6 +121,8 @@ export class DiscussionEngine {
 	current: { participantId: string; kind: TurnKind } | null = null;
 	partial = "";
 	partialThinking = "";
+	/** Tool calls observed in the currently active turn (not persisted). */
+	liveToolCalls: ToolCallRecord[] = [];
 	startedAt = 0;
 	endedAt: number | null = null;
 	/** Cumulative usage for the Minutes writer across notes, reports, and revisions. */
@@ -341,7 +345,9 @@ export class DiscussionEngine {
 
 	#emit(event: EngineEvent): void {
 		for (const listener of this.#listeners) listener(event);
-		if (event.type !== "delta" && this.onStateChange) this.onStateChange();
+		if (event.type !== "delta" && event.type !== "tool_start" && event.type !== "tool_end" && this.onStateChange) {
+			this.onStateChange();
+		}
 	}
 
 	#pushMessage(input: {
@@ -839,6 +845,7 @@ export class DiscussionEngine {
 		this.current = { participantId: spec.participantId, kind: spec.kind };
 		this.partial = "";
 		this.partialThinking = "";
+		this.liveToolCalls = [];
 		if (runtime) runtime.status = "thinking";
 		this.#emit({ type: "turn_start", participantId: spec.participantId, kind: spec.kind });
 		try {
@@ -856,7 +863,20 @@ export class DiscussionEngine {
 				onAttemptStart: () => {
 					this.partial = "";
 					this.partialThinking = "";
+					this.liveToolCalls = this.liveToolCalls.filter((call) => call.endedAt !== undefined);
 					if (runtime) runtime.status = "thinking";
+				},
+				onToolStart: (call) => {
+					const snapshot = { ...call };
+					this.liveToolCalls.push(snapshot);
+					this.#emit({ type: "tool_start", call: { ...snapshot } });
+				},
+				onToolEnd: (call) => {
+					const snapshot = { ...call };
+					const index = this.liveToolCalls.findIndex((entry) => entry.id === snapshot.id);
+					if (index >= 0) this.liveToolCalls[index] = snapshot;
+					else this.liveToolCalls.push(snapshot);
+					this.#emit({ type: "tool_end", call: { ...snapshot } });
 				},
 				onDelta: (delta) => {
 					this.partial += delta;
@@ -885,6 +905,7 @@ export class DiscussionEngine {
 			this.current = null;
 			this.partial = "";
 			this.partialThinking = "";
+			this.liveToolCalls = [];
 			if (runtime && runtime.status !== "error") runtime.status = "idle";
 			this.#emit({ type: "turn_end", participantId: spec.participantId, kind: spec.kind });
 		}

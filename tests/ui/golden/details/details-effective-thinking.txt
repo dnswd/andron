@@ -9,6 +9,7 @@
       │ status    speaking                                                                   │
       │ quorum    yes                                                                        │
       │ report    approved                                                                   │
+      │ tools     none                                                                       │
       │                                                                                      │
       │ turns     3                                                                          │
       │ tokens    2.0k                                                                       │
@@ -16,7 +17,6 @@
       │                                                                                      │
       │ esc back · t log                                                                     │
       └──────────────────────────────────────────────────────────────────────────────────────┘
-
 
 
 

@@ -32,6 +32,7 @@ import {
 	timestamp,
 } from "./agent-log.ts";
 import { modalFrame, modalInnerWidth } from "../components/modal.ts";
+import { transcriptToolCallLines } from "./tool-call.ts";
 
 export interface DiscussionCallbacks {
 	onReturnToSetup(): void;
@@ -613,7 +614,10 @@ export class DiscussionScreen implements Component {
 	}
 
 	#transcriptView(width: number, height: number): string[] {
-		const key = `${width}:${this.#engine.messages.length}:${this.#engine.partial.length}:${this.#engine.current?.participantId ?? ""}:${this.#engine.partialThinking.length}:${this.#engine.reportVersion}`;
+		const liveTools = this.#engine.liveToolCalls
+			.map((call) => `${call.id}:${call.endedAt ?? "running"}:${call.output?.length ?? 0}:${call.error?.length ?? 0}`)
+			.join(",");
+		const key = `${width}:${this.#engine.messages.length}:${this.#engine.partial.length}:${this.#engine.current?.participantId ?? ""}:${this.#engine.partialThinking.length}:${this.#engine.reportVersion}:${liveTools}`;
 		if (!this.#transcriptCache || this.#transcriptCache.key !== key) {
 			const lines = this.#composeTranscript(width);
 			this.#transcriptCache = { key, lines };
@@ -655,6 +659,7 @@ export class DiscussionScreen implements Component {
 				}
 				lines.push(...this.#liveThinkingCache.lines);
 			}
+			for (const call of engine.liveToolCalls) lines.push(...transcriptToolCallLines(call, width));
 			if (hasText) {
 				const textKey = `${width}:${engine.partial}`;
 				if (!this.#partialCache || this.#partialCache.key !== textKey) {
@@ -686,13 +691,19 @@ export class DiscussionScreen implements Component {
 		const label = MESSAGE_KIND_LABELS[message.kind] ?? message.kind;
 		const quorum =
 			message.quorum === true ? theme.fg("success", " · Q") : message.quorum === false ? theme.fg("dim", " · no Q") : "";
-		const header = `${theme.fg(color, theme.bold(name))} ${theme.fg("dim", `· ${label} · ${timestamp(message.timestamp)}`)}${quorum}`;
+		const header = `${theme.fg(color, theme.bold(name))} ${theme.fg("dim", `· ${label} · ${timestamp(message.timestamp)}`)}${quorum}${message.toolCalls?.length ? theme.fg("dim", ` · ${message.toolCalls.length} tool${message.toolCalls.length === 1 ? "" : "s"}`) : ""}`;
 		const thinking = message.thinking ? thinkingLines(message.thinking, width) : [];
+		const toolLines = (message.toolCalls ?? []).flatMap((call) => transcriptToolCallLines(call, width));
 		const reportCard = message.role === "mom" && (message.kind === "report" || message.kind === "revision");
 		const noChange = reportCard && message.content.includes("no changes");
 		const content = noChange ? theme.fg("dim", message.content) : message.content;
 		const markdown = new Markdown(content, 1, 0, getMarkdownTheme()).render(width);
-		const lines = [truncateToWidth(header, width), ...thinking, ...markdown.map((line) => truncateToWidth(line, width))];
+		const lines = [
+			truncateToWidth(header, width),
+			...thinking,
+			...toolLines,
+			...markdown.map((line) => truncateToWidth(line, width)),
+		];
 		if (reportCard) lines.push(truncateToWidth(theme.fg("dim", "  ctrl+r report · ctrl+t agent log"), width));
 		return lines;
 	}
@@ -775,7 +786,12 @@ export class DiscussionScreen implements Component {
 		}
 		const speakerKey = isMom ? "mom" : participant!.id;
 		const liveHere = engine.current?.participantId === speakerKey;
-		const key = `${speakerKey}:${width}:${engine.messages.length}:${engine.notesHistory.length}:${engine.reportHistory.length}:${liveHere ? engine.partialThinking.length : -1}:${liveHere ? engine.partial.length : -1}`;
+		const liveTools = liveHere
+			? engine.liveToolCalls
+					.map((call) => `${call.id}:${call.endedAt ?? "running"}:${call.output?.length ?? 0}:${call.error?.length ?? 0}`)
+					.join(",")
+			: "";
+		const key = `${speakerKey}:${width}:${engine.messages.length}:${engine.notesHistory.length}:${engine.reportHistory.length}:${liveHere ? engine.partialThinking.length : -1}:${liveHere ? engine.partial.length : -1}:${liveTools}`;
 		if (!this.#thoughtsCache || this.#thoughtsCache.key !== key) {
 			const lines = isMom ? momLogLines(engine, width) : participantLogLines(engine, participant!, width);
 			if (liveHere) lines.push(...liveLogLines(engine, width));
@@ -819,6 +835,7 @@ export class DiscussionScreen implements Component {
 		lines.push(`${theme.fg("muted", "status")}    ${runtime?.status ?? "idle"}`);
 		lines.push(`${theme.fg("muted", "quorum")}    ${runtime?.quorum === true ? "yes" : runtime?.quorum === false ? "no" : "—"}`);
 		lines.push(`${theme.fg("muted", "report")}    ${engine.approved.has(participant.id) ? "approved" : "not approved"}`);
+		lines.push(`${theme.fg("muted", "tools")}     ${participant.tools?.length ? participant.tools.join(", ") : "none"}`);
 		lines.push("");
 		lines.push(`${theme.fg("muted", "turns")}     ${runtime?.usage.turns ?? 0}`);
 		lines.push(`${theme.fg("muted", "tokens")}    ${humanTokens(runtime?.usage.total ?? 0)}`);

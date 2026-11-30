@@ -170,6 +170,62 @@ class ToolAwareRunner implements TurnRunner {
 	}
 }
 
+class LiveToolRunner implements TurnRunner {
+	requests: TurnRequest[] = [];
+	liveAtStart = -1;
+	liveAfterRetry = -1;
+	liveAtEnd = -1;
+	#readEngine: () => DiscussionEngine | undefined;
+
+	constructor(readEngine: () => DiscussionEngine | undefined) {
+		this.#readEngine = readEngine;
+	}
+
+	async run(request: TurnRequest): Promise<TurnResult> {
+		this.requests.push(request);
+		const record: ToolCallRecord = { id: "live", name: "read", input: { path: "a" }, startedAt: 1 };
+		request.onToolStart?.(record);
+		this.liveAtStart = this.#readEngine()?.liveToolCalls.length ?? -1;
+		request.onAttemptStart?.(2);
+		this.liveAfterRetry = this.#readEngine()?.liveToolCalls.length ?? -1;
+		const done: ToolCallRecord = { ...record, output: "DATA", endedAt: 2 };
+		request.onToolEnd?.(done);
+		const second: ToolCallRecord = { id: "live-2", name: "read", input: { path: "b" }, startedAt: 3 };
+		request.onToolStart?.(second);
+		request.onToolEnd?.({ ...second, output: "MORE", endedAt: 4 });
+		this.liveAtEnd = this.#readEngine()?.liveToolCalls.length ?? -1;
+		return {
+			status: "ok",
+			text: "ADA\n<QUORUM>TRUE</QUORUM>",
+			thinking: "",
+			usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+			toolCalls: [done, { ...second, output: "MORE", endedAt: 4 }],
+		};
+	}
+
+	effectiveThinking(_provider: string, _modelId: string, requested: ThinkingLevel): ThinkingLevel {
+		return requested;
+	}
+}
+
+class AbortDuringToolRunner implements TurnRunner {
+	requests: TurnRequest[] = [];
+
+	async run(request: TurnRequest): Promise<TurnResult> {
+		this.requests.push(request);
+		request.onToolStart?.({ id: "aborted-tool", name: "read", input: {}, startedAt: 1 });
+		await new Promise<void>((resolve) => {
+			if (request.signal.aborted) return resolve();
+			request.signal.addEventListener("abort", () => resolve(), { once: true });
+		});
+		return { status: "aborted" };
+	}
+
+	effectiveThinking(_provider: string, _modelId: string, requested: ThinkingLevel): ThinkingLevel {
+		return requested;
+	}
+}
+
 function ok(text: string, thinking = ""): TurnResult {
 	return {
 		status: "ok",
@@ -291,6 +347,71 @@ describe("DiscussionEngine", () => {
 		expect(adaMessage?.toolCalls).toEqual([record]);
 		const bobMessage = engine.messages.find((entry) => entry.authorId === "bob" && entry.kind === "discussion");
 		expect(bobMessage?.toolCalls).toBeUndefined();
+	});
+
+	test("tracks live tool calls without snapshot saves", async () => {
+		const holder: { engine?: DiscussionEngine } = {};
+		const runner = new LiveToolRunner(() => holder.engine);
+		const engine = new DiscussionEngine(
+			config({ participants: [{ ...ada, tools: ["read"] }, bob] }),
+			runner,
+		);
+		holder.engine = engine;
+		const eventTypes: string[] = [];
+		const toolEvents: string[] = [];
+		let liveOutputs: string[] = [];
+		engine.subscribe((event) => {
+			eventTypes.push(event.type);
+			if (event.type === "tool_start" || event.type === "tool_end") {
+				toolEvents.push(`${event.call.name}:${event.type}`);
+			}
+			if (event.type === "tool_end") {
+				liveOutputs.push(engine.liveToolCalls.find((call) => call.id === event.call.id)?.output ?? "");
+			}
+			if (event.type === "message" && event.message.authorId === "ada") engine.stop();
+		});
+		let saves = 0;
+		engine.onStateChange = () => {
+			saves++;
+		};
+
+		await engine.start();
+
+		const expectedSaves = eventTypes.filter(
+			(type) => type !== "delta" && type !== "tool_start" && type !== "tool_end",
+		).length;
+		expect(saves).toBe(expectedSaves);
+		expect(toolEvents).toEqual(["read:tool_start", "read:tool_end", "read:tool_start", "read:tool_end"]);
+		expect(runner.liveAtStart).toBe(1);
+		expect(runner.liveAfterRetry).toBe(0);
+		expect(runner.liveAtEnd).toBe(2);
+		expect(liveOutputs).toEqual(["DATA", "MORE"]);
+		expect(engine.liveToolCalls).toEqual([]);
+		const adaMessage = engine.messages.find((entry) => entry.authorId === "ada" && entry.kind === "discussion");
+		expect(adaMessage?.toolCalls?.[0]).toMatchObject({ id: "live", name: "read", output: "DATA" });
+	});
+
+	test("clears live tool state when the turn is aborted", async () => {
+		const runner = new AbortDuringToolRunner();
+		const engine = new DiscussionEngine(
+			config({ participants: [{ ...ada, tools: ["read"] }, bob] }),
+			runner,
+		);
+		const events: string[] = [];
+		const turnEnded = Promise.withResolvers<void>();
+		engine.subscribe((event) => {
+			events.push(event.type);
+			if (event.type === "turn_end") turnEnded.resolve();
+			if (event.type === "tool_start") engine.stop();
+		});
+
+		await engine.start();
+		await turnEnded.promise;
+
+		expect(events).toContain("tool_start");
+		expect(engine.phase).toBe("stopped");
+		expect(engine.liveToolCalls).toEqual([]);
+		expect(runner.requests).toHaveLength(1);
 	});
 
 	test("attaches tool records to review messages", async () => {
