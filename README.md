@@ -103,7 +103,7 @@ Keys:
 
 ### Steering
 
-Typing in the composer appends a `USER STEERING` message to the public transcript. With `steering interrupt` (default) the in-flight turn is aborted and re-run with the steer visible; the speaking order continues from the same participant. With `steering queue` the in-flight turn finishes first. Either way, quorum votes and report approvals reset, because every participant must re-evaluate the new direction.
+Typing in the composer appends a `USER STEERING` message to the public transcript. With `steering interrupt` (default) the in-flight turn is aborted and re-run with the steer visible; the speaking order continues from the same participant. With `steering queue` the in-flight turn finishes first. Either way, quorum votes and report approvals reset, because every participant must re-evaluate the new direction; no early round exit can occur until every participant has voted again.
 
 ### Agent log
 
@@ -132,8 +132,8 @@ Returning to the session list from a run (`ctrl+q` → `r`) preserves the sessio
 ## Protocol
 
 1. `discussion` — participants answer in creation order over the public transcript, each ending with `<QUORUM>TRUE</QUORUM>` or `<QUORUM>FALSE</QUORUM>`.
-2. After every full pass, the Minutes writer updates private notes (never shown to participants).
-3. A pass where every participant voted `TRUE` moves to `reporting`; a round cap forces the report with a warning.
+2. A round ends early as soon as every participant's latest vote is `TRUE`: remaining speakers are skipped and their votes from the previous round stand. Otherwise the round runs through every participant. The Minutes writer then updates private notes for the completed (possibly partial) round, never shown to participants.
+3. A round where every participant's latest vote is `TRUE` moves to `reporting`; a round cap forces the report with a warning. Quorum means every participant's latest declared view is positive — a speaker skipped by an early exit may not have seen the newest turns. The UI notice reports how many speakers completed the partial round.
 4. `reporting` — the Minutes writer drafts v1, then for each participant:
    - approve with `<APPROVED>` → the approval counts for the current draft;
    - otherwise the Minutes writer revises immediately, approves are cleared, and the next participant reviews the new draft.

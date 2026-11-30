@@ -428,8 +428,14 @@ export class DiscussionEngine {
 			this.#accumulate(runtime, outcome.usage);
 		}
 		this.#currentIndex++;
-		const roundComplete = this.#currentIndex >= this.config.participants.length;
-		if (roundComplete) this.round++;
+		const spokeThisRound = this.#currentIndex;
+		const roundComplete = spokeThisRound >= this.config.participants.length;
+		const earlyQuorum =
+			!roundComplete &&
+			this.config.participants.every((entry) => this.runtime.get(entry.id)?.quorum === true);
+		const roundFinished = roundComplete || earlyQuorum;
+		if (roundFinished) this.round++;
+		if (earlyQuorum) this.#currentIndex = this.config.participants.length;
 		if (failed) {
 			this.#pushMessage({
 				role: "system",
@@ -450,7 +456,13 @@ export class DiscussionEngine {
 			});
 			this.#emit({ type: "participant", participantId: participant.id });
 		}
-		if (roundComplete) this.#emit({ type: "round", round: this.round });
+		if (earlyQuorum) {
+			this.#notice(
+				"info",
+				`Quorum reached after ${spokeThisRound}/${this.config.participants.length} speakers; remaining votes from the previous round.`,
+			);
+		}
+		if (roundFinished) this.#emit({ type: "round", round: this.round });
 		if (failed && this.#consecutiveErrors >= 3) throw new Error("Three consecutive model failures; stopping session");
 		return "ok";
 	}

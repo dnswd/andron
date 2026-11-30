@@ -12,6 +12,7 @@ import {
 
 const ada = { id: "ada", name: "Ada", provider: "p", modelId: "m", thinking: "low" as ThinkingLevel };
 const bob = { id: "bob", name: "Bob", provider: "p", modelId: "m", thinking: "off" as ThinkingLevel };
+const cy = { id: "cy", name: "Cy", provider: "p", modelId: "m", thinking: "off" as ThinkingLevel };
 
 function config(overrides: Partial<SessionConfig> = {}): SessionConfig {
 	return {
@@ -256,7 +257,6 @@ describe("DiscussionEngine", () => {
 				ok("<QUORUM>TRUE</QUORUM>"),
 				ok("NOTES_ROUND_ONE"),
 				ok("<QUORUM>TRUE</QUORUM>"),
-				ok("<QUORUM>TRUE</QUORUM>"),
 				ok("NOTES_ROUND_TWO"),
 				ok("REPORT"),
 				ok("<APPROVED>"),
@@ -289,7 +289,6 @@ describe("DiscussionEngine", () => {
 				ok("bob post-steer answer\n<QUORUM>TRUE</QUORUM>"),
 				ok("NOTES_ROUND_ONE"),
 				ok("ada re-evaluated\n<QUORUM>TRUE</QUORUM>"),
-				ok("bob re-evaluated\n<QUORUM>TRUE</QUORUM>"),
 				ok("NOTES_ROUND_TWO"),
 				ok("REPORT"),
 				ok("<APPROVED>"),
@@ -506,6 +505,176 @@ describe("DiscussionEngine", () => {
 				(entry) => entry.authorName === "System" && entry.content.includes("Bob could not respond: BOOM"),
 			),
 		).toBe(true);
+	});
+
+	test("ends a round early when every participant is at quorum", async () => {
+		const runner = new ScriptedRunner([
+			ok("ADA_R1_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB_R1_FALSE\n<QUORUM>FALSE</QUORUM>"),
+			ok("CY_R1_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES_R1"),
+			ok("ADA_R2_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB_R2_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES_R2"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config({ participants: [ada, bob, cy] }), runner);
+		const notices: string[] = [];
+		const phases: string[] = [];
+		engine.subscribe((event) => {
+			if (event.type === "notice") notices.push(event.text);
+			if (event.type === "phase") phases.push(event.phase);
+		});
+
+		await engine.start();
+
+		expect(
+			runner.requests.filter((request) => request.kind === "discussion").map((request) => request.participantId),
+		).toEqual(["ada", "bob", "cy", "ada", "bob"]);
+		const notes = runner.requests.filter((request) => request.kind === "notes");
+		expect(notes).toHaveLength(2);
+		expect(notes[1]?.prompt).toContain("BOB_R2_TRUE");
+		expect(engine.round).toBe(2);
+		expect(phases).toContain("reporting");
+		expect(engine.phase).toBe("completed");
+		expect(engine.messages.some((entry) => entry.content.includes("BOB_R2_TRUE"))).toBe(true);
+		expect(engine.messages.some((entry) => entry.content.includes("CY_R2"))).toBe(false);
+		expect(notices.some((text) => text.includes("Quorum reached after 2/3 speakers"))).toBe(true);
+	});
+
+	test("keeps the round going when the second speaker does not reach quorum", async () => {
+		const runner = new ScriptedRunner([
+			ok("ADA_R1_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB_R1_FALSE\n<QUORUM>FALSE</QUORUM>"),
+			ok("CY_R1_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES_R1"),
+			ok("ADA_R2_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB_R2_FALSE\n<QUORUM>FALSE</QUORUM>"),
+			ok("CY_R2_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES_R2"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(
+			config({
+				participants: [ada, bob, cy],
+				settings: { ...DEFAULT_SETTINGS, maxRounds: 2, maxReportPasses: 3 },
+			}),
+			runner,
+		);
+		const notices: string[] = [];
+		engine.subscribe((event) => {
+			if (event.type === "notice") notices.push(event.text);
+		});
+
+		await engine.start();
+
+		expect(
+			runner.requests.filter((request) => request.kind === "discussion").map((request) => request.participantId),
+		).toEqual(["ada", "bob", "cy", "ada", "bob", "cy"]);
+		expect(engine.round).toBe(2);
+		expect(engine.phase).toBe("completed");
+		expect(notices.some((text) => text.includes("remaining votes from the previous round"))).toBe(false);
+	});
+
+	test("a steer prevents early quorum until every participant re-votes", async () => {
+		const gate = Promise.withResolvers<void>();
+		const runner = new ScriptedRunner(
+			[
+				ok("ADA_R1_TRUE\n<QUORUM>TRUE</QUORUM>"),
+				ok("BOB_R1_FALSE\n<QUORUM>FALSE</QUORUM>"),
+				ok("CY_R1_TRUE\n<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES_R1"),
+				ok("ADA_R2_TRUE\n<QUORUM>TRUE</QUORUM>"),
+				ok("BOB_R2_FALSE\n<QUORUM>FALSE</QUORUM>"),
+				ok("CY_R2_TRUE\n<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES_R2"),
+				ok("ADA_R3_TRUE\n<QUORUM>TRUE</QUORUM>"),
+				ok("BOB_R3_TRUE\n<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES_R3"),
+				ok("REPORT"),
+				ok("<APPROVED>"),
+				ok("<APPROVED>"),
+				ok("<APPROVED>"),
+			],
+			{ 3: gate.promise },
+		);
+		const engine = new DiscussionEngine(
+			config({
+				participants: [ada, bob, cy],
+				settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "queue" },
+			}),
+			runner,
+		);
+		const notices: string[] = [];
+		engine.subscribe((event) => {
+			if (event.type === "notice") notices.push(event.text);
+		});
+		const done = engine.start();
+		await runner.waitForRequest(4);
+
+		engine.steer("NEW_DIRECTION");
+		gate.resolve();
+		await done;
+
+		expect(
+			runner.requests.filter((request) => request.kind === "discussion").map((request) => request.participantId),
+		).toEqual(["ada", "bob", "cy", "ada", "bob", "cy", "ada", "bob"]);
+		expect(engine.round).toBe(3);
+		expect(engine.phase).toBe("completed");
+		expect(engine.messages.some((entry) => entry.kind === "steer" && entry.content === "NEW_DIRECTION")).toBe(true);
+		expect(notices.some((text) => text.includes("Quorum reached after 2/3 speakers"))).toBe(true);
+	});
+
+	test("an early-quorum round snapshot keeps the triggering reply across resume", async () => {
+		const runner = new ScriptedRunner([
+			ok("ADA_R1_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB_R1_FALSE\n<QUORUM>FALSE</QUORUM>"),
+			ok("CY_R1_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES_R1"),
+			ok("ADA_R2_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB_R2_TRUE\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES_R2"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config({ participants: [ada, bob, cy] }), runner);
+		const roundSnapshots: PersistedSessionState[] = [];
+		engine.subscribe((event) => {
+			if (event.type === "round") roundSnapshots.push(engine.snapshot());
+		});
+
+		await engine.start();
+
+		const saved = roundSnapshots.find((snapshot) => snapshot.round === 2);
+		if (!saved) throw new Error("expected an early-quorum round snapshot");
+		expect(saved.currentIndex).toBe(3);
+		expect(
+			saved.messages.filter((message) => message.kind === "discussion" && message.role === "agent").map((message) => message.authorId),
+		).toEqual(["ada", "bob", "cy", "ada", "bob"]);
+		expect(saved.messages.at(-1)?.content).toContain("BOB_R2_TRUE");
+
+		const resumeRunner = new ScriptedRunner([
+			ok("NOTES_R2"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const resumed = new DiscussionEngine(config({ participants: [ada, bob, cy] }), resumeRunner, saved);
+		await resumed.resume();
+
+		expect(resumeRunner.requests[0]?.kind).toBe("notes");
+		expect(resumeRunner.requests[0]?.prompt).toContain("BOB_R2_TRUE");
+		expect(resumed.messages.filter((entry) => entry.content.includes("BOB_R2_TRUE"))).toHaveLength(1);
+		expect(resumed.phase).toBe("completed");
 	});
 
 	test("three consecutive model failures stop the session", async () => {
