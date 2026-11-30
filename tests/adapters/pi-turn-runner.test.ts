@@ -254,14 +254,15 @@ describe("PiTurnRunner", () => {
 				}),
 			);
 			await firstErrorSeen.promise;
-			for (let tick = 0; tick < 100 && vi.getTimerCount() === 0; tick++) await Promise.resolve();
-			expect(vi.getTimerCount()).toBe(1);
+			for (let tick = 0; tick < 100 && vi.getTimerCount() < 2; tick++) await Promise.resolve();
+			expect(vi.getTimerCount()).toBe(2);
 
 			controller.abort();
 
 			expect(await pending).toEqual({ status: "aborted" });
 			expect(calls).toBe(1);
 			expect(attempts).toEqual([1]);
+			expect(vi.getTimerCount()).toBe(0);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -547,6 +548,81 @@ describe("PiTurnRunner", () => {
 			status: "error",
 			error: "Model returned tool calls without an assistant message",
 		});
+	});
+
+	test("times out a never-resolving tool and continues", async () => {
+		vi.useFakeTimers();
+		try {
+			const started = Promise.withResolvers<void>();
+			const call = toolCall("call-slow", "slow", {});
+			const tool = toolSpec("slow", async () => {
+				started.resolve();
+				await new Promise<void>(() => {});
+				return { content: "NEVER" };
+			});
+			const contexts: Context[] = [];
+			let requests = 0;
+			const stream: StreamFunction = (_model, context) => {
+				contexts.push(context);
+				requests++;
+				if (requests === 1) return streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }, toolDone([call])]);
+				return streamOf([textDone("AFTER_TIMEOUT")]);
+			};
+			const runner = new PiTurnRunner(registry({ model }), {
+				stream,
+				retryDelayMs: 0,
+				tools: [tool],
+				toolTimeoutMs: 1000,
+			});
+
+			const pending = runner.run(request({ tools: [tool] }));
+			await started.promise;
+			vi.advanceTimersByTime(1000);
+			const result = await pending;
+
+			if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+			expect(result.text).toBe("AFTER_TIMEOUT");
+			expect(result.toolCalls?.[0]?.error).toContain('Tool "slow" timed out after 1000ms');
+			expect(contexts[1]?.messages[2]).toMatchObject({
+				role: "toolResult",
+				isError: true,
+				content: [{ type: "text", text: 'Tool "slow" timed out after 1000ms' }],
+			});
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("fails the turn when the global timeout expires", async () => {
+		vi.useFakeTimers();
+		try {
+			const started = Promise.withResolvers<void>();
+			const stream: StreamFunction = (_model, _context, options) =>
+				(async function* generate() {
+					started.resolve();
+					await new Promise<void>((resolve) => {
+						const signal = options?.signal;
+						if (!signal) return resolve();
+						if (signal.aborted) return resolve();
+						signal.addEventListener("abort", () => resolve(), { once: true });
+					});
+				})();
+			const runner = new PiTurnRunner(registry({ model }), {
+				stream,
+				retryDelayMs: 0,
+				turnTimeoutMs: 1000,
+			});
+
+			const pending = runner.run(request());
+			await started.promise;
+			vi.advanceTimersByTime(1000);
+
+			expect(await pending).toEqual({ status: "error", error: "Turn timed out after 1000ms" });
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	test("effectiveThinking keeps off local and clamps other levels", () => {

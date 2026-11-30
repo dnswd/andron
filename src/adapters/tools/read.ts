@@ -1,4 +1,5 @@
-import { lstat, readFile, readdir, realpath, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { isRecord } from "../../core/guards.ts";
 import type { ToolSpec } from "../../core/tools.ts";
@@ -6,7 +7,7 @@ import type { ToolSpec } from "../../core/tools.ts";
 export const MAX_READ_BYTES = 64 * 1024;
 export const MAX_READ_LINES = 2000;
 export const MAX_DIR_ENTRIES = 200;
-const MAX_FILE_BYTES = 8 * 1024 * 1024;
+const READ_CHUNK_BYTES = 16 * 1024;
 
 const SKIPPED_DIRS = new Set([".git", "node_modules"]);
 
@@ -80,57 +81,95 @@ async function listDirectory(target: string, requested: string, signal: AbortSig
 	return lines.join("\n");
 }
 
+class ReadToolError extends Error {}
+
+/**
+ * Stream lines with bounded memory. A single line is buffered whole; a line
+ * longer than the output cap therefore cannot be resumed inside via offset.
+ */
+async function* fileLines(target: string, requested: string, signal: AbortSignal): AsyncGenerator<string> {
+	const stream = createReadStream(target, { highWaterMark: READ_CHUNK_BYTES });
+	const decoder = new TextDecoder("utf-8", { fatal: true });
+	let carry = "";
+	try {
+		for await (const chunkValue of stream) {
+			if (signal.aborted) throw new ReadToolError("read aborted");
+			const chunk = typeof chunkValue === "string" ? Buffer.from(chunkValue) : chunkValue;
+			// NUL detection covers chunks read for the requested window; bytes past it are not inspected.
+			if (chunk.includes(0)) throw new ReadToolError(`Binary file is not readable as text: ${requested}`);
+			let decoded: string;
+			try {
+				decoded = decoder.decode(chunk, { stream: true });
+			} catch {
+				throw new ReadToolError(`File is not valid UTF-8 text: ${requested}`);
+			}
+			carry += decoded;
+			let newline = carry.indexOf("\n");
+			while (newline >= 0) {
+				let line = carry.slice(0, newline);
+				if (line.endsWith("\r")) line = line.slice(0, -1);
+				carry = carry.slice(newline + 1);
+				yield line;
+				if (signal.aborted) throw new ReadToolError("read aborted");
+				newline = carry.indexOf("\n");
+			}
+		}
+		if (signal.aborted) throw new ReadToolError("read aborted");
+		let flushed: string;
+		try {
+			flushed = decoder.decode();
+		} catch {
+			throw new ReadToolError(`File is not valid UTF-8 text: ${requested}`);
+		}
+		carry += flushed;
+		yield carry;
+	} finally {
+		stream.destroy();
+	}
+}
+
 async function readTextFile(
 	target: string,
 	requested: string,
 	input: ReadInput,
 	signal: AbortSignal,
 ): Promise<{ content: string } | { content: string; isError: true }> {
-	const info = await stat(target);
-	checkAbort(signal);
-	if (info.size > MAX_FILE_BYTES) {
-		return errorResult(`File is too large to read safely (${info.size} bytes): ${requested}`);
-	}
-	const buffer = await readFile(target);
-	checkAbort(signal);
-	if (buffer.subarray(0, Math.min(buffer.length, 8192)).includes(0)) {
-		return errorResult(`Binary file is not readable as text: ${requested}`);
-	}
-	let text: string;
-	try {
-		text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
-	} catch {
-		return errorResult(`File is not valid UTF-8 text: ${requested}`);
-	}
-	const lines = text.split(/\r?\n/);
-	const total = lines.length;
-	if (input.offset > total) {
-		return errorResult(`Offset ${input.offset} is beyond the end of ${requested} (${total} lines)`);
-	}
 	const selected: string[] = [];
 	let bytes = 0;
-	let truncated = false;
-	const end = Math.min(total, input.offset - 1 + input.limit);
-	for (let index = input.offset - 1; index < end; index++) {
-		const line = lines[index] ?? "";
-		const addition = selected.length === 0 ? line : `\n${line}`;
-		const additionBytes = Buffer.byteLength(addition, "utf8");
-		if (bytes + additionBytes > MAX_READ_BYTES) {
-			if (selected.length === 0) {
-				const only = truncateUtf8(line, MAX_READ_BYTES);
-				selected.push(only.text);
-				truncated = true;
-			} else {
-				truncated = true;
+	let lineNo = 0;
+	let truncatedBy: "bytes" | "limit" | null = null;
+	try {
+		for await (const line of fileLines(target, requested, signal)) {
+			lineNo++;
+			if (lineNo < input.offset) continue;
+			if (selected.length >= input.limit) {
+				truncatedBy = "limit";
+				break;
 			}
-			break;
+			const addition = selected.length === 0 ? line : `\n${line}`;
+			const additionBytes = Buffer.byteLength(addition, "utf8");
+			if (bytes + additionBytes > MAX_READ_BYTES) {
+				if (selected.length === 0) {
+					const only = truncateUtf8(line, MAX_READ_BYTES);
+					selected.push(only.text);
+				}
+				truncatedBy = "bytes";
+				break;
+			}
+			selected.push(line);
+			bytes += additionBytes;
 		}
-		selected.push(line);
-		bytes += additionBytes;
+	} catch (error) {
+		if (signal.aborted) throw error;
+		if (error instanceof ReadToolError) return errorResult(error.message);
+		throw error;
+	}
+	if (lineNo < input.offset) {
+		return errorResult(`Offset ${input.offset} is beyond the end of ${requested} (${lineNo} lines)`);
 	}
 	const nextOffset = input.offset + selected.length;
-	if (end < total || truncated) {
-		const reason = truncated ? MAX_READ_BYTES + " bytes" : `${input.limit} line limit`;
+	if (truncatedBy) {
+		const reason = truncatedBy === "bytes" ? MAX_READ_BYTES + " bytes" : `${input.limit} line limit`;
 		selected.push(`… [truncated at ${reason}; next offset ${nextOffset}]`);
 	}
 	return { content: selected.join("\n") };
@@ -168,14 +207,16 @@ export function createReadTool(cwd: string): ToolSpec {
 			if (info.isDirectory()) {
 				try {
 					return { content: await listDirectory(target, parsed.path, signal) };
-				} catch {
+				} catch (error) {
+					if (signal.aborted) throw error;
 					return errorResult(`Directory could not be listed: ${parsed.path}`);
 				}
 			}
 			if (!info.isFile()) return errorResult(`Not a regular file or directory: ${parsed.path}`);
 			try {
 				return await readTextFile(target, parsed.path, parsed, signal);
-			} catch {
+			} catch (error) {
+				if (signal.aborted) throw error;
 				return errorResult(`File could not be read: ${parsed.path}`);
 			}
 		},

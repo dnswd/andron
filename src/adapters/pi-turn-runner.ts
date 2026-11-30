@@ -90,6 +90,10 @@ export type StreamFunction = (
 
 export interface PiTurnRunnerOptions {
 	retryDelayMs?: number;
+	/** Per-tool execution timeout; a timeout becomes a tool error result. */
+	toolTimeoutMs?: number;
+	/** Global turn timeout across all model requests/tools; expiry fails the turn. */
+	turnTimeoutMs?: number;
 	/** Transport override for tests; defaults to pi-ai's streamSimple. */
 	stream?: StreamFunction;
 	/** Tool catalog available to participants. */
@@ -121,11 +125,15 @@ export class PiTurnRunner implements TurnRunner {
 	#retryDelayMs: number;
 	#stream: StreamFunction;
 	#tools = new Map<string, ToolSpec>();
+	#toolTimeoutMs: number;
+	#turnTimeoutMs: number;
 
 	constructor(registry: ModelRegistry, options: PiTurnRunnerOptions = {}) {
 		this.#registry = registry;
 		this.#retryDelayMs = options.retryDelayMs ?? 900;
 		this.#stream = options.stream ?? streamSimple;
+		this.#toolTimeoutMs = options.toolTimeoutMs ?? 30_000;
+		this.#turnTimeoutMs = options.turnTimeoutMs ?? 600_000;
 		for (const tool of options.tools ?? []) this.#tools.set(tool.name, tool);
 	}
 
@@ -166,71 +174,126 @@ export class PiTurnRunner implements TurnRunner {
 		];
 		const usage = emptyUsage();
 		const records: ToolCallRecord[] = [];
+		const turnController = new AbortController();
+		// The turn timeout spans every model request and tool execution; per-tool
+		// timeouts below are converted into tool error results instead.
+		let timedOut = false;
+		const turnTimer = setTimeout(() => {
+			timedOut = true;
+			turnController.abort();
+		}, this.#turnTimeoutMs);
+		const onExternalAbort = () => turnController.abort();
+		request.signal.addEventListener("abort", onExternalAbort, { once: true });
+		const terminal = (): TurnResult | null => {
+			if (request.signal.aborted) return { status: "aborted" };
+			if (timedOut) return { status: "error", error: `Turn timed out after ${this.#turnTimeoutMs}ms` };
+			return null;
+		};
 
-		let step = 0;
-		while (true) {
-			const outcome = await this.#requestWithRetry(request, model, messages, piTools);
-			if (outcome.status !== "ok") return outcome;
-			addUsage(usage, outcome.usage);
-			if (outcome.calls.length === 0) {
-				return {
-					status: "ok",
-					text: outcome.text.trim(),
-					thinking: outcome.thinking.trim(),
-					usage,
-					...(records.length > 0 ? { toolCalls: records } : {}),
-				};
-			}
-			if (step === MAX_TOOL_STEPS) {
-				return { status: "error", error: `Tool step limit (${MAX_TOOL_STEPS}) reached before a final response` };
-			}
-			if (!outcome.assistant) {
-				return { status: "error", error: "Model returned tool calls without an assistant message" };
-			}
-			messages.push(outcome.assistant);
-			for (const call of outcome.calls) {
-				if (request.signal.aborted) return { status: "aborted" };
-				const spec = this.#tools.get(call.name);
-				const record: ToolCallRecord = {
-					id: call.id,
-					name: call.name,
-					input: call.arguments,
-					startedAt: Date.now(),
-				};
-				request.onToolStart?.(record);
-				let content: string;
-				let isError = false;
-				if (!spec) {
-					content = `Tool "${call.name}" is not available.`;
-					isError = true;
-				} else {
-					try {
-						const result = await spec.execute(call.arguments, request.signal);
-						content = result.content;
-						isError = result.isError === true;
-					} catch (error) {
-						if (request.signal.aborted) return { status: "aborted" };
-						content = error instanceof Error ? error.message : String(error);
-						isError = true;
-					}
+		try {
+			let step = 0;
+			while (true) {
+				const outcome = await this.#requestWithRetry(
+					request,
+					model,
+					messages,
+					piTools,
+					turnController.signal,
+				);
+				const afterRequest = terminal();
+				if (afterRequest) return afterRequest;
+				if (outcome.status !== "ok") return outcome;
+				addUsage(usage, outcome.usage);
+				if (outcome.calls.length === 0) {
+					return {
+						status: "ok",
+						text: outcome.text.trim(),
+						thinking: outcome.thinking.trim(),
+						usage,
+						...(records.length > 0 ? { toolCalls: records } : {}),
+					};
 				}
-				if (request.signal.aborted) return { status: "aborted" };
-				record.endedAt = Date.now();
-				record.output = previewOutput(content);
-				if (isError) record.error = previewOutput(content);
-				request.onToolEnd?.(record);
-				records.push(record);
-				const toolMessage: ToolResultMessage = {
-					role: "toolResult",
-					toolCallId: call.id,
-					toolName: call.name,
-					content: [{ type: "text", text: content }],
-					isError,
-					timestamp: Date.now(),
-				};
-				messages.push(toolMessage);
+				if (step === MAX_TOOL_STEPS) {
+					return { status: "error", error: `Tool step limit (${MAX_TOOL_STEPS}) reached before a final response` };
+				}
+				if (!outcome.assistant) {
+					return { status: "error", error: "Model returned tool calls without an assistant message" };
+				}
+				messages.push(outcome.assistant);
+				for (const call of outcome.calls) {
+					const beforeTool = terminal();
+					if (beforeTool) return beforeTool;
+					const spec = this.#tools.get(call.name);
+					const record: ToolCallRecord = {
+						id: call.id,
+						name: call.name,
+						input: call.arguments,
+						startedAt: Date.now(),
+					};
+					request.onToolStart?.(record);
+					let content: string;
+					let isError = false;
+					if (!spec) {
+						content = `Tool "${call.name}" is not available.`;
+						isError = true;
+					} else {
+						const toolController = new AbortController();
+						const abortRace = Promise.withResolvers<never>();
+						const onTurnAbort = () => {
+							toolController.abort();
+							abortRace.reject(new Error("turn aborted"));
+						};
+						turnController.signal.addEventListener("abort", onTurnAbort, { once: true });
+						const timeoutRace = Promise.withResolvers<never>();
+						let toolTimedOut = false;
+						const toolTimer = setTimeout(() => {
+							toolTimedOut = true;
+							toolController.abort();
+							timeoutRace.reject(new Error("tool timeout"));
+						}, this.#toolTimeoutMs);
+						const execution = spec.execute(call.arguments, toolController.signal);
+						execution.catch(() => undefined);
+						try {
+							const result = await Promise.race([execution, timeoutRace.promise, abortRace.promise]);
+							content = result.content;
+							isError = result.isError === true;
+						} catch (error) {
+							const afterToolAbort = terminal();
+							if (afterToolAbort) return afterToolAbort;
+							if (toolTimedOut) {
+								content = `Tool "${call.name}" timed out after ${this.#toolTimeoutMs}ms`;
+								isError = true;
+							} else {
+								content = error instanceof Error ? error.message : String(error);
+								isError = true;
+							}
+						} finally {
+							clearTimeout(toolTimer);
+							turnController.signal.removeEventListener("abort", onTurnAbort);
+						}
+					}
+					const afterTool = terminal();
+					if (afterTool) return afterTool;
+					record.endedAt = Date.now();
+					record.output = previewOutput(content);
+					if (isError) record.error = previewOutput(content);
+					request.onToolEnd?.(record);
+					records.push(record);
+					const toolMessage: ToolResultMessage = {
+						role: "toolResult",
+						toolCallId: call.id,
+						toolName: call.name,
+						content: [{ type: "text", text: content }],
+						isError,
+						timestamp: Date.now(),
+					};
+					messages.push(toolMessage);
+				}
+				step++;
 			}
-			step++;
+		} finally {
+			clearTimeout(turnTimer);
+			request.signal.removeEventListener("abort", onExternalAbort);
 		}
 	}
 
@@ -239,14 +302,15 @@ export class PiTurnRunner implements TurnRunner {
 		model: Model,
 		messages: Message[],
 		tools: PiTool[] | undefined,
+		signal: AbortSignal,
 	): Promise<RequestOutcome> {
 		request.onAttemptStart?.(1);
-		const first = await this.#attemptRequest(request, model, messages, tools);
-		if (first.status !== "error" || request.signal.aborted) return first;
-		await delay(this.#retryDelayMs, request.signal);
-		if (request.signal.aborted) return { status: "aborted" };
+		const first = await this.#attemptRequest(request, model, messages, tools, signal);
+		if (first.status !== "error" || signal.aborted) return first;
+		await delay(this.#retryDelayMs, signal);
+		if (signal.aborted) return { status: "aborted" };
 		request.onAttemptStart?.(2);
-		return this.#attemptRequest(request, model, messages, tools);
+		return this.#attemptRequest(request, model, messages, tools, signal);
 	}
 
 	async #attemptRequest(
@@ -254,6 +318,7 @@ export class PiTurnRunner implements TurnRunner {
 		model: Model,
 		messages: Message[],
 		tools: PiTool[] | undefined,
+		signal: AbortSignal,
 	): Promise<RequestOutcome> {
 		let text = "";
 		let thinking = "";
@@ -262,7 +327,7 @@ export class PiTurnRunner implements TurnRunner {
 		let assistant: AssistantMessage | undefined;
 		const calls: ToolCall[] = [];
 		try {
-			const apiKey = await this.#registry.getApiKey(model, undefined, { signal: request.signal });
+			const apiKey = await this.#registry.getApiKey(model, undefined, { signal });
 			if (apiKey === undefined) {
 				return { status: "error", error: `No credentials for provider "${model.provider}"` };
 			}
@@ -277,7 +342,7 @@ export class PiTurnRunner implements TurnRunner {
 				},
 				{
 					apiKey,
-					signal: request.signal,
+					signal,
 					maxTokens: request.maxTokens,
 					...(clamped === "off"
 						? { disableReasoning: true }
@@ -285,7 +350,7 @@ export class PiTurnRunner implements TurnRunner {
 				},
 			);
 			for await (const event of stream) {
-				if (request.signal.aborted) return { status: "aborted" };
+				if (signal.aborted) return { status: "aborted" };
 				switch (event.type) {
 					case "thinking_delta":
 						thinking += event.delta;
@@ -309,7 +374,7 @@ export class PiTurnRunner implements TurnRunner {
 						break;
 				}
 			}
-			if (request.signal.aborted) return { status: "aborted" };
+			if (signal.aborted) return { status: "aborted" };
 			if (failure) return { status: "error", error: failure };
 			if (calls.length === 0 && assistant) {
 				for (const block of assistant.content) {
@@ -322,7 +387,7 @@ export class PiTurnRunner implements TurnRunner {
 			}
 			return { status: "ok", text, thinking, usage: toUsage(usage), assistant, calls };
 		} catch (error) {
-			if (request.signal.aborted) return { status: "aborted" };
+			if (signal.aborted) return { status: "aborted" };
 			return { status: "error", error: error instanceof Error ? error.message : String(error) };
 		}
 	}

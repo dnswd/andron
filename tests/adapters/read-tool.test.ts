@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, rm, symlink, truncate, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -111,8 +111,10 @@ describe("read tool", () => {
 		const root = await workspace();
 		await writeFile(join(root, "binary.bin"), new Uint8Array([65, 0, 66]));
 		await writeFile(join(root, "invalid.txt"), new Uint8Array([0xff, 0xfe]));
+		await writeFile(join(root, "truncated.txt"), new Uint8Array([0x61, 0xc3]));
 		expect((await runRead(root, { path: "binary.bin" })).isError).toBe(true);
 		expect((await runRead(root, { path: "invalid.txt" })).isError).toBe(true);
+		expect((await runRead(root, { path: "truncated.txt" })).isError).toBe(true);
 	});
 
 	test("validates arguments and offsets", async () => {
@@ -125,13 +127,29 @@ describe("read tool", () => {
 		expect((await runRead(root, { path: "one.txt", offset: 99 })).isError).toBe(true);
 	});
 
-	test("rejects files above the safe read size", async () => {
+	test("pages into a file larger than 8 MiB with offset", async () => {
 		const root = await workspace();
-		await writeFile(join(root, "large.txt"), "x");
-		await truncate(join(root, "large.txt"), 9 * 1024 * 1024);
-		const result = await runRead(root, { path: "large.txt" });
+		const lines = Array.from(
+			{ length: 100_000 },
+			(_, index) => `${String(index).padStart(6, "0")}${"x".repeat(88)}`,
+		);
+		await writeFile(join(root, "large.txt"), lines.join("\n"));
+
+		const result = await runRead(root, { path: "large.txt", offset: 99_998, limit: 2 });
+
+		expect(result.isError).toBeUndefined();
+		expect(result.content).toContain(lines[99_997] ?? "");
+		expect(result.content).toContain(lines[99_998] ?? "");
+		expect(result.content).toContain("next offset 100000");
+	});
+
+	test("detects NUL bytes across read chunks", async () => {
+		const root = await workspace();
+		await writeFile(join(root, "deep.bin"), `${"a".repeat(9000)}\0tail`);
+		const result = await runRead(root, { path: "deep.bin" });
 		expect(result.isError).toBe(true);
-		expect(result.content).toContain("too large");
+		expect(result.content).toContain("Binary file is not readable as text");
+		expect(result.content).not.toContain("\0");
 	});
 
 	test("cancels an aborted read", async () => {
