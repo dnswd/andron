@@ -3,20 +3,20 @@
 
 
 
-
       ┌─ PARTICIPANT ────────────────────────────────────────────────────────────────────────┐
-      │   Name …┌─ LOAD PROMPT FILE ───────────────────────────────────────────────┐
-      │        …│ ~/.andron/prompts                                                │
-      │   Model…│                                                                  │
-      │        …│ ▸ architect.md                                                   │
-      │   Think…│   concise.md                                                     │
-      │        …│   reviewer.txt                                                   │
-      │ ▸ Promp…│                                                                  │
-      │        …│ ↑↓ select · enter link · esc cancel                              │
+      │   Name     Ada                                                                       │
+      │        …┌─ LOAD PROMPT FILE ───────────────────────────────────────────────┐
+      │   Model…│ ~/.andron/prompts                                                │
+      │        …│                                                                  │
+      │   Think…│ ▸ architect.md                                                   │
+      │        …│   concise.md                                                     │
+      │   Tools…│   reviewer.txt                                                   │
+      │        …│                                                                  │
+      │ ▸ Promp…│ ↑↓ select · enter link · esc cancel                              │
       │        …└──────────────────────────────────────────────────────────────────┘
+      │                                                                                      │
       │ tab next · ←→ thinking · enter open · f load file · x unlink · ctrl+s save · esc ca… │
       └──────────────────────────────────────────────────────────────────────────────────────┘
-
 
 
 

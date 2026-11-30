@@ -1,0 +1,25 @@
+
+
+
+
+
+      ┌─ PARTICIPANT ────────────────────────────────────────────────────────────────────────┐
+      │   Name     Ada                                                                       │
+      │                                                                                      │
+      │   Model    fixture/model-1                                                           │
+      │                                                                                      │
+      │   Thinking low                                                                       │
+      │                                                                                      │
+      │ ▸ Tools    read                                                                      │
+      │                                                                                      │
+      │   Prompt   default rules — enter to edit or f to load a file                         │
+      │                                                                                      │
+      │                                                                                      │
+      │ tab next · ←→ thinking · enter open · f load file · x unlink · ctrl+s save · esc ca… │
+      └──────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+<<<END>>>

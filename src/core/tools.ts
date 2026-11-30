@@ -1,8 +1,12 @@
+export type ToolRisk = "read-only" | "mutating" | "host";
+
 export interface ToolSpec {
 	name: string;
 	description: string;
 	/** Plain JSON Schema object (`type: "object"`, properties, required). */
 	parameters: Record<string, unknown>;
+	/** Impact tier shown in setup; missing tiers are treated as host tools. */
+	risk?: ToolRisk;
 	execute(input: unknown, signal: AbortSignal): Promise<ToolExecutionResult>;
 }
 
@@ -22,6 +26,14 @@ export interface ToolCallRecord {
 	endedAt?: number;
 }
 
+/** Setup-facing description of one available tool. */
+export interface ToolCatalogEntry {
+	name: string;
+	description: string;
+	risk: ToolRisk;
+	readOnly: boolean;
+}
+
 export const MAX_TOOL_NAMES = 16;
 
 /** Normalize a persisted/config tool allowlist: strings only, deduped, capped. */
@@ -37,4 +49,33 @@ export function normalizeToolNames(value: unknown): string[] | null {
 		if (names.length >= MAX_TOOL_NAMES) break;
 	}
 	return names;
+}
+
+/** Build the setup catalog from the ToolSpecs a runner actually has. */
+export function buildToolCatalog(tools: readonly ToolSpec[]): ToolCatalogEntry[] {
+	return tools.map((tool) => {
+		const risk = tool.risk ?? "host";
+		return {
+			name: tool.name,
+			description: tool.description,
+			risk,
+			readOnly: risk === "read-only",
+		};
+	});
+}
+
+/**
+ * Keep only configured names the current build exposes, in configured order.
+ * Duplicates collapse and the allowlist cap is preserved.
+ */
+export function filterToolNames(names: readonly string[] | undefined, available: readonly string[]): string[] {
+	const allowed = new Set(available);
+	const selected: string[] = [];
+	for (const raw of names ?? []) {
+		const name = raw.trim();
+		if (!name || !allowed.has(name) || selected.includes(name)) continue;
+		selected.push(name);
+		if (selected.length >= MAX_TOOL_NAMES) break;
+	}
+	return selected;
 }

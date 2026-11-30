@@ -7,6 +7,7 @@ import {
 import type { Catalog } from "../../adapters/catalog.ts";
 import { clampThinkingLevel } from "../../adapters/catalog.ts";
 import type { PromptLibrary } from "../../adapters/prompt-library.ts";
+import { filterToolNames, type ToolCatalogEntry } from "../../core/tools.ts";
 import type { ParticipantConfig, SessionConfig } from "../../core/types.ts";
 import { fit, hintLine, rule } from "../components/chrome.ts";
 import { AgentForm, type ParticipantDraft } from "./agent-form.ts";
@@ -23,6 +24,7 @@ export class SetupScreen implements Component {
 	#ui: TUI;
 	#catalog: Catalog;
 	#promptLibrary: PromptLibrary;
+	#availableTools: readonly ToolCatalogEntry[];
 	#config: SessionConfig;
 	#callbacks: SetupCallbacks;
 	#selected = 0;
@@ -33,6 +35,7 @@ export class SetupScreen implements Component {
 		ui: TUI,
 		catalog: Catalog,
 		promptLibrary: PromptLibrary,
+		availableTools: readonly ToolCatalogEntry[],
 		config: SessionConfig,
 		callbacks: SetupCallbacks,
 		initialError = "",
@@ -40,6 +43,7 @@ export class SetupScreen implements Component {
 		this.#ui = ui;
 		this.#catalog = catalog;
 		this.#promptLibrary = promptLibrary;
+		this.#availableTools = availableTools;
 		this.#config = config;
 		this.#callbacks = callbacks;
 		this.#error = initialError;
@@ -176,6 +180,10 @@ export class SetupScreen implements Component {
 					),
 					systemPrompt: existing.systemPrompt ?? "",
 					systemPromptFile: existing.systemPromptFile ?? "",
+					tools: filterToolNames(
+						existing.tools,
+						this.#availableTools.map((tool) => tool.name),
+					),
 				}
 			: {
 					name: `Agent ${this.#config.participants.length + 1}`,
@@ -184,14 +192,17 @@ export class SetupScreen implements Component {
 					thinking: clampThinkingLevel(this.#catalog.registry, fallback.provider, fallback.id, "medium"),
 					systemPrompt: "",
 					systemPromptFile: "",
+					tools: [],
 				};
 		this.#overlay = new AgentForm(
 			this.#ui,
 			this.#catalog,
 			this.#promptLibrary,
+			this.#availableTools,
 			false,
 			draft,
 			(saved) => {
+				const tools = saved.tools.length > 0 ? saved.tools : undefined;
 				if (existing) {
 					existing.name = saved.name;
 					existing.provider = saved.provider;
@@ -199,6 +210,8 @@ export class SetupScreen implements Component {
 					existing.thinking = saved.thinking;
 					existing.systemPrompt = saved.systemPrompt || undefined;
 					existing.systemPromptFile = saved.systemPromptFile || undefined;
+					if (tools) existing.tools = tools;
+					else delete existing.tools;
 				} else {
 					this.#config.participants.push({
 						id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
@@ -208,6 +221,7 @@ export class SetupScreen implements Component {
 						thinking: saved.thinking,
 						systemPrompt: saved.systemPrompt || undefined,
 						systemPromptFile: saved.systemPromptFile || undefined,
+						...(tools ? { tools } : {}),
 					});
 					this.#selected = this.#config.participants.length - 1;
 				}
@@ -238,11 +252,13 @@ export class SetupScreen implements Component {
 			thinking: "off",
 			systemPrompt: current?.systemPrompt ?? "",
 			systemPromptFile: current?.systemPromptFile ?? "",
+			tools: [],
 		};
 		this.#overlay = new AgentForm(
 			this.#ui,
 			this.#catalog,
 			this.#promptLibrary,
+			this.#availableTools,
 			true,
 			draft,
 			(saved) => {

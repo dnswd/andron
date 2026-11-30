@@ -6,9 +6,13 @@ import { DEFAULT_SPINNER_INTERVAL_MS, initThemeSync, setSpinnerInterval, visible
 import { listMentionFiles } from "../../src/adapters/topic-files.ts";
 import type { Catalog } from "../../src/adapters/catalog.ts";
 import type { PromptLibrary } from "../../src/adapters/prompt-library.ts";
+import type { ToolCatalogEntry } from "../../src/core/tools.ts";
+import { DEFAULT_SETTINGS, type SessionConfig } from "../../src/core/types.ts";
 import { AgentForm, type ParticipantDraft } from "../../src/ui/setup/agent-form.ts";
 import { MentionAutocompleteProvider } from "../../src/ui/setup/mention-autocomplete.ts";
+import { SetupScreen } from "../../src/ui/setup/screen.ts";
 import { TextOverlay, type ExternalEditor } from "../../src/ui/setup/text-overlay.ts";
+import { ToolPicker } from "../../src/ui/setup/tool-picker.ts";
 
 /**
  * Golden renders for the setup editor migration live under
@@ -40,6 +44,15 @@ const FILES = [
 
 const LONG_LINE =
 	"Design a zero-downtime multi-region migration plan that keeps every writer available while the schema evolves across regions; the operator must be able to roll back at any point without losing a single acknowledged write, and the rehearsal checklist needs to name the lag measurement, the fence token, and the drain procedure explicitly.";
+
+const TOOL_CATALOG: readonly ToolCatalogEntry[] = [
+	{
+		name: "read",
+		description: "Read a workspace text file or list a directory.",
+		risk: "read-only",
+		readOnly: true,
+	},
+];
 
 class FakeTui {
 	readonly terminal: { rows: number };
@@ -131,7 +144,10 @@ function makeOverlay(
 	return fixture;
 }
 
-function makeForm(files: readonly string[]): { form: AgentForm; fake: FakeTui; drafts: ParticipantDraft[] } {
+function makeForm(
+	files: readonly string[],
+	options: { tools?: string[]; mom?: boolean; availableTools?: readonly ToolCatalogEntry[] } = {},
+): { form: AgentForm; fake: FakeTui; drafts: ParticipantDraft[] } {
 	const fake = new FakeTui();
 	const drafts: ParticipantDraft[] = [];
 	const promptLibrary: PromptLibrary = {
@@ -147,12 +163,14 @@ function makeForm(files: readonly string[]): { form: AgentForm; fake: FakeTui; d
 		thinking: "low",
 		systemPrompt: "",
 		systemPromptFile: "",
+		tools: options.tools ?? [],
 	};
 	const form = new AgentForm(
 		fake as unknown as TUI,
-		{ registry: {}, options: [] } as unknown as Catalog,
+		{ registry: { find: () => undefined, getAll: () => [] }, options: [] } as unknown as Catalog,
 		promptLibrary,
-		false,
+		options.availableTools ?? TOOL_CATALOG,
+		options.mom ?? false,
 		draft,
 		(save) => drafts.push(save),
 		() => {},
@@ -160,10 +178,49 @@ function makeForm(files: readonly string[]): { form: AgentForm; fake: FakeTui; d
 	return { form, fake, drafts };
 }
 
-function focusPromptField(form: AgentForm): void {
+function focusToolsField(form: { handleInput(data: string): void }): void {
 	form.handleInput("\t");
 	form.handleInput("\t");
 	form.handleInput("\t");
+}
+
+function focusPromptField(form: { handleInput(data: string): void }): void {
+	form.handleInput("\t");
+	form.handleInput("\t");
+	form.handleInput("\t");
+	form.handleInput("\t");
+}
+
+function makeSetup(config: SessionConfig): { setup: SetupScreen; fake: FakeTui } {
+	const fake = new FakeTui();
+	const promptLibrary: PromptLibrary = {
+		dir: "~/.andron/prompts",
+		list: async () => [],
+		read: async () => "",
+		resolve: async (value) => value,
+	};
+	const catalog = {
+		registry: { find: () => undefined, getAll: () => [] },
+		options: [
+			{
+				key: "fixture/model-1",
+				provider: "fixture",
+				id: "model-1",
+				name: "Model",
+				contextWindow: null,
+				maxTokens: null,
+			},
+		],
+	} as unknown as Catalog;
+	const setup = new SetupScreen(
+		fake as unknown as TUI,
+		catalog,
+		promptLibrary,
+		TOOL_CATALOG,
+		config,
+		{ onConfigChanged: () => {}, onStart: () => {}, onQuit: () => {} },
+	);
+	return { setup, fake };
 }
 
 beforeAll(() => {
@@ -457,6 +514,232 @@ describe("Prompt library picker", () => {
 		form.handleInput("\x1b");
 		form.handleInput("\x13");
 		expect(drafts[0]?.systemPromptFile).toBe("");
+	});
+});
+
+describe("Participant tools", () => {
+	test("renders the tools field and selector and saves an emptied allowlist", async () => {
+		const { form, drafts } = makeForm([], { tools: ["read"] });
+		focusToolsField(form);
+		const field = form.render(WIDTH);
+		expect(plain(field)).toContain("Tools");
+		expect(plain(field)).toContain("read");
+		await checkGolden("participant-tools-field", field);
+
+		form.handleInput("\r");
+		const selector = form.render(WIDTH);
+		expect(plain(selector)).toContain("[x] read");
+		expect(plain(selector)).toContain("read-only");
+		await checkGolden("participant-tools-selector", selector);
+
+		form.handleInput(" ");
+		form.handleInput("\r");
+		form.handleInput("\x13");
+		expect(drafts[0]?.tools).toEqual([]);
+	});
+
+	test("Enter on the thinking field advances to tools", () => {
+		const { form } = makeForm([]);
+		form.handleInput("\t");
+		form.handleInput("\t");
+		form.handleInput("\r");
+		expect(plain(form.render(WIDTH))).toContain("▸ Tools");
+		form.handleInput("\r");
+		expect(plain(form.render(WIDTH))).toContain("TOOLS");
+	});
+
+	test("toggles a tool on and saves it", () => {
+		const { form, drafts } = makeForm([]);
+		focusToolsField(form);
+		form.handleInput("\r");
+		form.handleInput(" ");
+		form.handleInput("\r");
+		form.handleInput("\x13");
+		expect(drafts[0]?.tools).toEqual(["read"]);
+	});
+
+	test("Escape cancels tool edits", () => {
+		const { form, drafts } = makeForm([], { tools: ["read"] });
+		focusToolsField(form);
+		form.handleInput("\r");
+		form.handleInput(" ");
+		form.handleInput("\x1b");
+		form.handleInput("\x13");
+		expect(drafts[0]?.tools).toEqual(["read"]);
+	});
+
+	test("drops unknown and duplicate tools on save", () => {
+		const { form, drafts } = makeForm([], { tools: ["ghost", "read", "read"] });
+		focusToolsField(form);
+		form.handleInput("\x13");
+		expect(drafts[0]?.tools).toEqual(["read"]);
+	});
+
+	test("the Minutes writer has no tools field", () => {
+		const { form } = makeForm([], { mom: true });
+		const rendered = plain(form.render(WIDTH));
+		expect(rendered).toContain("MINUTES WRITER");
+		expect(rendered).not.toContain("Tools");
+	});
+
+	test("the setup screen passes its catalog into the participant form", () => {
+		const config: SessionConfig = {
+			topic: "TOPIC",
+			participants: [
+				{ id: "ada", name: "Ada", provider: "fixture", modelId: "model-1", thinking: "low" },
+			],
+			mom: null,
+			settings: { ...DEFAULT_SETTINGS },
+		};
+		const { setup } = makeSetup(config);
+		setup.handleInput("e");
+		const formText = plain(setup.render(WIDTH));
+		expect(formText).toContain("PARTICIPANT");
+		expect(formText).toContain("Tools");
+		focusToolsField(setup);
+		setup.handleInput("\r");
+		const rendered = plain(setup.render(WIDTH));
+		expect(rendered).toContain("[ ] read");
+		expect(rendered).toContain("read-only");
+		setup.handleInput(" ");
+		setup.handleInput("\r");
+		setup.handleInput("\x13");
+		expect(config.participants[0]?.tools).toEqual(["read"]);
+	});
+
+	test("adding a participant persists the selected tools", () => {
+		const config: SessionConfig = {
+			topic: "TOPIC",
+			participants: [],
+			mom: null,
+			settings: { ...DEFAULT_SETTINGS },
+		};
+		const { setup } = makeSetup(config);
+		setup.handleInput("a");
+		focusToolsField(setup);
+		setup.handleInput("\r");
+		setup.handleInput(" ");
+		setup.handleInput("\r");
+		setup.handleInput("\x13");
+		expect(config.participants).toHaveLength(1);
+		expect(config.participants[0]?.tools).toEqual(["read"]);
+	});
+
+	test("editing preserves existing tools and clears them when toggled off", () => {
+		const config: SessionConfig = {
+			topic: "TOPIC",
+			participants: [
+				{
+					id: "ada",
+					name: "Ada",
+					provider: "fixture",
+					modelId: "model-1",
+					thinking: "low",
+					tools: ["read"],
+				},
+			],
+			mom: null,
+			settings: { ...DEFAULT_SETTINGS },
+		};
+		const { setup } = makeSetup(config);
+		setup.handleInput("e");
+		expect(plain(setup.render(WIDTH))).toContain("read");
+		focusToolsField(setup);
+		setup.handleInput("\r");
+		expect(plain(setup.render(WIDTH))).toContain("[x] read");
+		setup.handleInput(" ");
+		setup.handleInput("\r");
+		setup.handleInput("\x13");
+		expect(config.participants[0]).not.toHaveProperty("tools");
+	});
+
+	test("opening and saving the writer leaves it tool-less", () => {
+		const config: SessionConfig = {
+			topic: "TOPIC",
+			participants: [],
+			mom: { name: "Minutes", provider: "fixture", modelId: "model-1" },
+			settings: { ...DEFAULT_SETTINGS },
+		};
+		const { setup } = makeSetup(config);
+		setup.handleInput("m");
+		const writerForm = plain(setup.render(WIDTH));
+		expect(writerForm).toContain("MINUTES WRITER");
+		expect(writerForm).not.toContain("Tools");
+		setup.handleInput("\x13");
+		expect(config.mom).toBeDefined();
+		expect(config.mom).not.toHaveProperty("tools");
+	});
+});
+
+describe("ToolPicker", () => {
+	const many: readonly ToolCatalogEntry[] = Array.from({ length: 14 }, (_, index) => ({
+		name: `tool${index}`,
+		description: `Tool number ${index}`,
+		risk: "mutating",
+		readOnly: false,
+	}));
+
+	test("navigates rows and pages, toggles, and confirms in catalog order", () => {
+		const fake = new FakeTui();
+		let confirmed: string[] | undefined;
+		const picker = new ToolPicker(
+			fake as unknown as TUI,
+			many,
+			["tool0"],
+			(names) => {
+				confirmed = names;
+			},
+			() => {},
+		);
+		expect(plain(picker.render(WIDTH))).toContain("1 of 14 enabled");
+		picker.handleInput("\x1b[B");
+		picker.handleInput("\x1b[6~");
+		expect(plain(picker.render(WIDTH))).toContain("▸ [ ] tool13");
+		picker.handleInput("\x1b[5~");
+		picker.handleInput("\x1b[A");
+		picker.handleInput(" ");
+		picker.handleInput("\r");
+		picker.invalidate();
+		expect(confirmed).toEqual([]);
+	});
+
+	test("confirms an empty catalog and ignores navigation", () => {
+		const fake = new FakeTui();
+		let confirmed: string[] | undefined;
+		const picker = new ToolPicker(
+			fake as unknown as TUI,
+			[],
+			["ghost"],
+			(names) => {
+				confirmed = names;
+			},
+			() => {},
+		);
+		expect(plain(picker.render(WIDTH))).toContain("No tools are available in this build.");
+		picker.handleInput("\x1b[B");
+		picker.handleInput(" ");
+		picker.handleInput("\r");
+		expect(confirmed).toEqual([]);
+	});
+
+	test("Escape cancels without confirming", () => {
+		const fake = new FakeTui();
+		let confirmed = false;
+		let cancelled = 0;
+		const picker = new ToolPicker(
+			fake as unknown as TUI,
+			many,
+			[],
+			() => {
+				confirmed = true;
+			},
+			() => {
+				cancelled += 1;
+			},
+		);
+		picker.handleInput("\x1b");
+		expect(confirmed).toBe(false);
+		expect(cancelled).toBe(1);
 	});
 });
 

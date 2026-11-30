@@ -188,6 +188,7 @@ export function createReadTool(cwd: string): ToolSpec {
 		name: "read",
 		description:
 			"Read a workspace text file or list a directory. Paths are workspace-relative; offset/limit select lines.",
+		risk: "read-only",
 		parameters: {
 			type: "object",
 			properties: {

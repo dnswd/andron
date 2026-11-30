@@ -2,6 +2,7 @@ import { matchesKey, theme, visibleWidth, type Component, type TUI } from "@oh-m
 import type { Catalog } from "../../adapters/catalog.ts";
 import { clampThinkingLevel, modelKey, supportedThinkingLevels } from "../../adapters/catalog.ts";
 import type { PromptLibrary } from "../../adapters/prompt-library.ts";
+import { filterToolNames, type ToolCatalogEntry } from "../../core/tools.ts";
 import type { ThinkingLevel } from "../../core/types.ts";
 import { fit, hintLine, padRight } from "../components/chrome.ts";
 import { modalFrame, modalInnerWidth } from "../components/modal.ts";
@@ -9,6 +10,7 @@ import { LineEditorState } from "../components/text-input.ts";
 import { ModelPicker } from "./model-picker.ts";
 import { PromptFilePicker } from "./prompt-file-picker.ts";
 import { TextOverlay } from "./text-overlay.ts";
+import { ToolPicker } from "./tool-picker.ts";
 
 function floatOver(base: readonly string[], panel: readonly string[], width: number, top: number): string[] {
 	const out = [...base];
@@ -29,18 +31,21 @@ export interface ParticipantDraft {
 	thinking: ThinkingLevel;
 	systemPrompt: string;
 	systemPromptFile: string;
+	tools: string[];
 }
 
 export class AgentForm implements Component {
 	#ui: TUI;
 	#catalog: Catalog;
 	#promptLibrary: PromptLibrary;
+	#availableTools: readonly ToolCatalogEntry[];
 	#mom: boolean;
 	#draft: ParticipantDraft;
 	#name = new LineEditorState();
 	#field = 0;
 	#picker: ModelPicker | null = null;
 	#filePicker: PromptFilePicker | null = null;
+	#toolPicker: ToolPicker | null = null;
 	#promptEditor: TextOverlay | null = null;
 	#onSave: (draft: ParticipantDraft) => void;
 	#onCancel: () => void;
@@ -50,6 +55,7 @@ export class AgentForm implements Component {
 		ui: TUI,
 		catalog: Catalog,
 		promptLibrary: PromptLibrary,
+		availableTools: readonly ToolCatalogEntry[],
 		mom: boolean,
 		draft: ParticipantDraft,
 		onSave: (draft: ParticipantDraft) => void,
@@ -58,19 +64,20 @@ export class AgentForm implements Component {
 		this.#ui = ui;
 		this.#catalog = catalog;
 		this.#promptLibrary = promptLibrary;
+		this.#availableTools = availableTools;
 		this.#mom = mom;
-		this.#draft = { ...draft };
+		this.#draft = { ...draft, tools: [...draft.tools] };
 		this.#name.set(draft.name);
 		this.#onSave = onSave;
 		this.#onCancel = onCancel;
 	}
 
 	#fields(): number {
-		return this.#mom ? 3 : 4;
+		return this.#mom ? 3 : 5;
 	}
 
 	#promptField(): number {
-		return this.#mom ? 2 : 3;
+		return this.#mom ? 2 : 4;
 	}
 
 	#thinkingOptions(): readonly ThinkingLevel[] {
@@ -90,10 +97,19 @@ export class AgentForm implements Component {
 			return;
 		}
 		this.#draft.systemPrompt = this.#draft.systemPrompt.trim();
+		this.#draft.tools = filterToolNames(
+			this.#draft.tools,
+			this.#availableTools.map((tool) => tool.name),
+		);
 		this.#onSave({ ...this.#draft });
 	}
 
 	handleInput(data: string): void {
+		if (this.#toolPicker) {
+			this.#toolPicker.handleInput(data);
+			this.#ui.requestRender();
+			return;
+		}
 		if (this.#filePicker) {
 			this.#filePicker.handleInput(data);
 			this.#ui.requestRender();
@@ -178,9 +194,13 @@ export class AgentForm implements Component {
 				return;
 			}
 			if (matchesKey(data, "enter")) {
-				this.#field = this.#promptField();
+				this.#field = 3;
 				this.#ui.requestRender();
 			}
+			return;
+		}
+		if (!this.#mom && this.#field === 3) {
+			if (matchesKey(data, "enter")) this.#openToolPicker();
 			return;
 		}
 		if (this.#field === this.#promptField()) {
@@ -197,6 +217,25 @@ export class AgentForm implements Component {
 				this.#ui.requestRender();
 			}
 		}
+	}
+
+	#openToolPicker(): void {
+		this.#toolPicker = new ToolPicker(
+			this.#ui,
+			this.#availableTools,
+			this.#draft.tools,
+			(names) => {
+				this.#draft.tools = names;
+				this.#toolPicker = null;
+				this.#field = this.#promptField();
+				this.#ui.requestRender();
+			},
+			() => {
+				this.#toolPicker = null;
+				this.#ui.requestRender();
+			},
+		);
+		this.#ui.requestRender();
 	}
 
 	#openFilePicker(): void {
@@ -261,6 +300,7 @@ export class AgentForm implements Component {
 	}
 
 	render(width: number): readonly string[] {
+		if (this.#toolPicker) return this.#toolPicker.render(width);
 		if (this.#promptEditor) return this.#promptEditor.render(width);
 		if (this.#picker) return this.#picker.render(width);
 		const rows = Math.max(10, this.#ui.terminal.rows);
@@ -288,6 +328,13 @@ export class AgentForm implements Component {
 			const thinking =
 				this.#field === 2 ? theme.fg("accent", `◂ ${this.#draft.thinking} ▸`) : this.#draft.thinking;
 			lines.push(`${label(2, "Thinking")} ${thinking}`);
+			lines.push("");
+			const toolText = this.#draft.tools.length > 0 ? this.#draft.tools.join(", ") : "none";
+			lines.push(
+				`${label(3, "Tools   ")} ${
+					this.#field === 3 ? theme.fg("accent", toolText) : toolText === "none" ? theme.fg("dim", toolText) : toolText
+				}`,
+			);
 		}
 		lines.push("");
 		const promptField = this.#promptField();

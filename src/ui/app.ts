@@ -4,6 +4,7 @@ import { PiTurnRunner } from "../adapters/pi-turn-runner.ts";
 import { resolveTopicMentions } from "../adapters/topic-files.ts";
 import { createReadTool } from "../adapters/tools/read.ts";
 import type { ConfigStore, StoredConfig } from "../adapters/config-store.ts";
+import { buildToolCatalog, filterToolNames, type ToolCatalogEntry } from "../core/tools.ts";
 import { DiscussionEngine } from "../core/engine.ts";
 import type { Catalog, ModelOption } from "../adapters/catalog.ts";
 import type { SessionStore } from "../adapters/session-store.ts";
@@ -44,14 +45,36 @@ function seedParticipants(options: readonly ModelOption[]): SessionConfig["parti
 	return seed;
 }
 
-function configFromStored(stored: StoredConfig | null, catalog: Catalog): SessionConfig {
+/** Drop tool names this build does not expose; an empty result is omitted from the participant. */
+export function filterConfigTools(config: SessionConfig, availableTools: readonly string[]): SessionConfig {
+	return {
+		...config,
+		participants: config.participants.map((participant) => {
+			const tools = filterToolNames(participant.tools, availableTools);
+			if (tools.length === 0) {
+				const { tools: _discarded, ...rest } = participant;
+				return rest;
+			}
+			return { ...participant, tools };
+		}),
+	};
+}
+
+export function configFromStored(
+	stored: StoredConfig | null,
+	catalog: Catalog,
+	availableTools: readonly string[],
+): SessionConfig {
 	if (stored && stored.participants.length > 0) {
-		return {
-			topic: stored.lastTopic,
-			participants: stored.participants,
-			mom: stored.mom,
-			settings: stored.settings,
-		};
+		return filterConfigTools(
+			{
+				topic: stored.lastTopic,
+				participants: stored.participants,
+				mom: stored.mom,
+				settings: stored.settings,
+			},
+			availableTools,
+		);
 	}
 	const participants = seedParticipants(catalog.options);
 	const first = catalog.options[0];
@@ -79,6 +102,8 @@ export class App implements Component {
 	#artifactWarning = "";
 	#config: SessionConfig;
 	#sessions: PersistedSessionState[];
+	#toolCatalog: readonly ToolCatalogEntry[];
+	#availableToolNames: readonly string[];
 	#screen: Component & { dispose?(): void };
 	#done = Promise.withResolvers<void>();
 	#setupError = "";
@@ -97,8 +122,11 @@ export class App implements Component {
 			this.#artifactWarning = error ?? "";
 			this.#ui.requestRender();
 		});
-		this.#runner = new PiTurnRunner(catalog.registry, { tools: [createReadTool(process.cwd())] });
-		this.#config = configFromStored(stored, catalog);
+		const tools = [createReadTool(process.cwd())];
+		this.#toolCatalog = buildToolCatalog(tools);
+		this.#availableToolNames = this.#toolCatalog.map((entry) => entry.name);
+		this.#runner = new PiTurnRunner(catalog.registry, { tools });
+		this.#config = configFromStored(stored, catalog, this.#availableToolNames);
 		this.#sessions = sessions.slice();
 		this.#screen = this.#sessions.length > 0 ? this.#makeSessions() : this.#makeSetup();
 	}
@@ -119,6 +147,7 @@ export class App implements Component {
 			this.#ui,
 			this.#catalog,
 			this.#stores.prompts,
+			this.#toolCatalog,
 			this.#config,
 			{
 				onConfigChanged: () => void this.#persist(),

@@ -1,0 +1,25 @@
+
+
+
+
+
+
+
+
+      ┌─ TOOLS ──────────────────────────────────────────────────────────────────────────────┐
+      │ 1 of 1 enabled                                                                       │
+      │                                                                                      │
+      │ ▸ [x] read · read-only — Read a workspace text file or list a directory.             │
+      │                                                                                      │
+      │ ↑↓ move · space toggle · enter confirm · esc cancel                                  │
+      └──────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+<<<END>>>
