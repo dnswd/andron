@@ -172,4 +172,3 @@ Additional UI rules:
 - `17` is the write prerequisite (layout, manifest, commit ordering); implement the pair together.
 - The read adapter is `src/adapters/**`: the whole edited file must reach 100.00% lines and functions.
 - UI fallback/announcement behavior follows the UI changed-lines policy (behavior-test coverage for changed logic; whole-file 100% not required).
-

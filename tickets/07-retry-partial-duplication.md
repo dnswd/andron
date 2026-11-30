@@ -1,7 +1,8 @@
 # 07 — Transport retry duplicates live partial text
 
 - **Severity:** Low
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `204e409`
 - **Area:** `src/adapters/pi-turn-runner.ts`, live partial state in the engine
 - **Found:** 2026-11-30
 - **Evidence:** code inspection (not yet reproduced with a probe)
@@ -56,3 +57,12 @@ Option 1 is the clean seam change; keep it optional so scripted test runners are
 ## Notes
 
 Impact is limited to the live transcript/agent-log while the turn runs. If option 2 is chosen, the spinner shows less text on retries but the code is smaller. Either way, document the retry behavior in `pi-turn-runner.ts`.
+
+## Resolution (2026-11-30)
+
+- Added an optional `onAttemptStart(attempt)` seam to the turn-runner contract; the pi adapter signals every retry attempt before it streams.
+- The engine clears `partial` and `partialThinking` at each attempt boundary, so deltas from a failed attempt cannot survive into the retry.
+- Final text/thinking are taken only from the successful attempt; no-retry and abort semantics are unchanged.
+- Adapter and engine tests cover a failed-then-retried stream and assert the live partial contains exactly one copy of the text.
+
+Verification: verifier PASS; `bun test` 179 pass / 0 fail; `bun run typecheck` clean; `src/adapters/pi-turn-runner.ts` and `src/core/engine.ts` at 100.00% lines and functions; no `any`/new `as` in production changes.

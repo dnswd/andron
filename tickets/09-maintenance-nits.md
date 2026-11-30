@@ -1,7 +1,8 @@
 # 09 — Maintenance nits: dead wrapper, unknown-effort clamp, consecutive-error reset
 
 - **Severity:** Info / Low
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `9d81b39`, `0c2ce2e`
 - **Area:** `src/core/engine.ts`, `src/adapters/catalog.ts`, `src/adapters/pi-turn-runner.ts`
 - **Found:** 2026-11-30
 - **Evidence:** code inspection
@@ -68,3 +69,12 @@ So: two discussion failures, a successful notes call, then one review failure �
 ## Verification
 
 For all items: `bun test && bun run typecheck`; no persisted-schema change; tickets 01–08 tests remain independent.
+
+## Resolution (2026-11-30)
+
+- Collapsed the two divergent turn paths into a single `#runTurn` implementation.
+- Thinking levels are derived canonically: `findModel` bounds the catalog ladder, `THINKING_LEVELS` filters it, and an unknown effort falls back to `Effort.Medium`.
+- A successful `notes` turn now resets `#consecutiveErrors`, and the stop message accurately states the three-consecutive-failure semantic.
+- Catalog test teardown follow-up: `mock.restore()` alone was insufficient under Bun 1.4.4 (it also tore down the module's own namespace mock), so the real module namespace is re-registered after the catalog tests.
+
+Verification: verifier PASS; `bun test` 179 pass / 0 fail; `bun run typecheck` clean; engine, catalog, and pi-turn-runner at 100.00% lines and functions; no `any`/new `as` in production changes.

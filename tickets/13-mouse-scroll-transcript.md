@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P1
 - **Type:** Bug / UX
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `e5569aa`
 - **Area:** `src/index.ts`, `src/ui/discussion/screen.ts`
 - **Source:** "screen not scrollable with mouse during agent writing"
 - **Found:** 2026-11-30
@@ -76,3 +77,13 @@ if (routeSgrMouseInput(data, (event) => {
 ## Post-baseline notes (2026-11-30)
 
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+
+## Resolution (2026-11-30)
+
+- Enabled `mouseTracking: true` and routed SGR mouse reports before key/editor handling; wheel events scroll the transcript or the open overlay.
+- Tail-follow detaches on wheel-up and reattaches when scrolled back to the bottom; all SGR reports are consumed so stray bytes cannot reach the editor.
+- README documents wheel scrolling, Shift+drag selection, and the golden-update workflow.
+- Four deterministic golden renders under `tests/ui/golden/mouse-scroll/` plus behavior tests for routing, follow/detach, and overlay scrolling; changed logic lines are covered and composition-root wiring is exempt.
+- Mouse-mode restore and Shift-drag selection were not smoke-tested on a real TTY.
+
+Verification: verifier PASS; `bun test` 179 pass / 0 fail; `bun run typecheck` clean.

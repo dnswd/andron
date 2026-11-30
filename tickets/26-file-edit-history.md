@@ -70,4 +70,3 @@ The roster sidebar shows participants, quorum, tokens, and the Minutes block; it
 - Blocked by `18` (tool runtime) and `22` (edit tool); it is the last milestone in the split listed in ticket 18.
 - Sidebar render changes follow the UI changed-lines policy (behavior-test coverage for changed logic; whole-file 100% not required).
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
-

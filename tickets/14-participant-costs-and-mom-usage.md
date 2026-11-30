@@ -68,4 +68,3 @@ The roster shows per-participant tokens but not cost, while the header shows onl
 - Land this **before ticket 16**: writer revision/verification calls introduced by 16 must be counted in `momUsage`.
 - The UI roster/cost lines follow the UI changed-lines policy (behavior-test coverage for changed logic; whole-file 100% not required).
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
-

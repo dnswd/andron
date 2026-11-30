@@ -84,4 +84,3 @@ Path decision: keep artifacts under `$ANDRON_HOME` (consistent with sessions, no
 - No-op revisions (ticket 16) create no version artifact.
 - UI path announcement follows the UI changed-lines policy; adapter/artifact code is `src/adapters/**` and must remain at 100.00% lines and functions for the edited file.
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
-

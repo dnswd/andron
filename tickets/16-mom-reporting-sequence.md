@@ -136,4 +136,3 @@ Update `tests/core/engine.test.ts`:
 - Transcript summary cards are UI changed-lines work (behavior-test coverage for changed logic; whole-file 100% not required).
 - Coordinate writer-call accounting with ticket 14, and no-op artifact behavior with ticket 17 (a no-op revision creates no version artifact).
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
-

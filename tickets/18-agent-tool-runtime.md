@@ -109,4 +109,3 @@ Milestone split:
 5. `26` — sidebar file-edit history.
 
 Snapshot-schema gate: adding `toolCalls`/`fileMutations` to `PersistedSessionState` requires corresponding `src/adapters/session-store.ts` sanitize/validation updates and tests in the same change, with the edited adapter file at 100.00% lines and functions.
-
