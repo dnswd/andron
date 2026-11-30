@@ -94,7 +94,7 @@ toolCalls?: ToolCallRecord[];
 - 24 — search tools (grep/glob).
 - 25 — browser/CDP tool.
 - 26 — sidebar file-edit history (consumes edit records).
-- 27 — artifact-read complaint; needs repro and may fold into 21.
+- 27 — writer artifact read contract (paired with 17); it is not part of the tool runtime/read-tool scope.
 
 Implement 18 first with one read-only tool, then add tools behind permissions. Do not ship shell/browser enabled by default.
 
