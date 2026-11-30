@@ -1,7 +1,8 @@
 import { describe, expect, test, vi } from "bun:test";
-import { Effort, type AssistantMessage, type AssistantMessageEvent, type Model, type Usage } from "@oh-my-pi/pi-ai";
+import { Effort, type AssistantMessage, type AssistantMessageEvent, type Context, type Model, type ToolCall, type Usage } from "@oh-my-pi/pi-ai";
 import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent";
 import { PiTurnRunner, type StreamFunction } from "../../src/adapters/pi-turn-runner.ts";
+import type { ToolSpec } from "../../src/core/tools.ts";
 import type { TurnRequest } from "../../src/core/turn-runner.ts";
 
 const usage: Usage = {
@@ -39,6 +40,32 @@ function assistant(errorMessage?: string, text?: string): AssistantMessage {
 
 function done(text?: string): AssistantMessageEvent {
 	return { type: "done", reason: "stop", message: assistant(undefined, text) };
+}
+
+function toolCall(id: string, name: string, args: Record<string, unknown>): ToolCall {
+	return { type: "toolCall", id, name, arguments: args };
+}
+
+function assistantWith(content: AssistantMessage["content"], reason: "stop" | "toolUse" = "stop"): AssistantMessage {
+	return { ...assistant(), content, stopReason: reason } as unknown as AssistantMessage;
+}
+
+function toolDone(calls: ToolCall[], text = ""): AssistantMessageEvent {
+	const content: AssistantMessage["content"] = [...(text ? [{ type: "text" as const, text }] : []), ...calls];
+	return { type: "done", reason: "toolUse", message: assistantWith(content, "toolUse") };
+}
+
+function textDone(text: string): AssistantMessageEvent {
+	return { type: "done", reason: "stop", message: assistantWith([{ type: "text", text }]) };
+}
+
+function toolSpec(name: string, execute: ToolSpec["execute"]): ToolSpec {
+	return {
+		name,
+		description: `${name} tool`,
+		parameters: { type: "object", properties: {}, additionalProperties: false },
+		execute,
+	};
 }
 
 function streamOf(events: AssistantMessageEvent[]): AsyncIterable<AssistantMessageEvent> {
@@ -317,6 +344,209 @@ describe("PiTurnRunner", () => {
 
 		expect(calls).toBe(2);
 		expect(result).toEqual({ status: "error", error: "SOCKET" });
+	});
+
+	test("keeps the no-tools request shape unchanged", async () => {
+		let seen: Context | undefined;
+		const runner = new PiTurnRunner(registry({ model }), {
+			retryDelayMs: 0,
+			stream: (_model, context) => {
+				seen = context;
+				return streamOf([textDone("OK")]);
+			},
+		});
+
+		await runner.run(request());
+
+		expect(seen?.tools).toBeUndefined();
+		expect(seen?.systemPrompt).toEqual(["SYS"]);
+		expect(seen?.messages).toHaveLength(1);
+		expect(seen?.messages[0]).toMatchObject({
+			role: "user",
+			content: [{ type: "text", text: "PROMPT" }],
+		});
+	});
+
+	test("executes tool calls, feeds results back, and aggregates usage", async () => {
+		const contexts: Context[] = [];
+		const inputs: unknown[] = [];
+		const starts: string[] = [];
+		const ends: number[] = [];
+		const call = toolCall("call-1", "lookup", { key: "value" });
+		const tool = toolSpec("lookup", async (input) => {
+			inputs.push(input);
+			return { content: "TOOL_DATA" };
+		});
+		let requests = 0;
+		const stream: StreamFunction = (_model, context) => {
+			contexts.push(context);
+			requests++;
+			if (requests === 1) {
+				return streamOf([
+					{ type: "text_delta", contentIndex: 0, delta: "checking", partial: assistant() },
+					{ type: "toolcall_end", contentIndex: 1, toolCall: call, partial: assistant() },
+					toolDone([call], "checking"),
+				]);
+			}
+			return streamOf([{ type: "text_delta", contentIndex: 0, delta: "FINAL", partial: assistant() }, textDone("FINAL")]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), { stream, retryDelayMs: 0, tools: [tool] });
+
+		const result = await runner.run(
+			request({
+				tools: [tool],
+				onToolStart: (record) => starts.push(record.name),
+				onToolEnd: (record) => ends.push(record.endedAt ?? 0),
+			}),
+		);
+
+		if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		expect(result.text).toBe("FINAL");
+		expect(result.usage).toEqual({ input: 4, output: 6, totalTokens: 10, cost: 0.02 });
+		expect(result.toolCalls).toHaveLength(1);
+		expect(result.toolCalls?.[0]).toMatchObject({ id: "call-1", name: "lookup", input: { key: "value" }, output: "TOOL_DATA" });
+		expect(inputs).toEqual([{ key: "value" }]);
+		expect(starts).toEqual(["lookup"]);
+		expect(ends[0]).toBeGreaterThan(0);
+		expect(contexts[0]?.tools?.map((toolDef) => toolDef.name)).toEqual(["lookup"]);
+		expect(contexts[1]?.messages.map((message) => message.role)).toEqual(["user", "assistant", "toolResult"]);
+		const toolResult = contexts[1]?.messages[2];
+		expect(toolResult).toMatchObject({ role: "toolResult", toolCallId: "call-1", isError: false });
+	});
+
+	test("feeds tool errors back to the model", async () => {
+		const contexts: Context[] = [];
+		const call = toolCall("call-err", "lookup", {});
+		const tool = toolSpec("lookup", async () => Promise.reject(new Error("TOOL_BOOM")));
+		let requests = 0;
+		const stream: StreamFunction = (_model, context) => {
+			contexts.push(context);
+			requests++;
+			if (requests === 1) return streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }, toolDone([call])]);
+			return streamOf([textDone("RECOVERED")]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), { stream, retryDelayMs: 0, tools: [tool] });
+
+		const result = await runner.run(request({ tools: [tool] }));
+
+		if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		expect(result.text).toBe("RECOVERED");
+		expect(result.toolCalls?.[0]?.error).toContain("TOOL_BOOM");
+		expect(contexts[1]?.messages[2]).toMatchObject({
+			role: "toolResult",
+			isError: true,
+			content: [{ type: "text", text: "TOOL_BOOM" }],
+		});
+	});
+
+	test("caps the tool-call loop", async () => {
+		let executions = 0;
+		let requestCount = 0;
+		const tool = toolSpec("lookup", async () => {
+			executions++;
+			return { content: "MORE" };
+		});
+		const stream: StreamFunction = () => {
+			requestCount++;
+			const call = toolCall(`call-${requestCount}`, "lookup", {});
+			return streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }, toolDone([call])]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), { stream, retryDelayMs: 0, tools: [tool] });
+
+		const result = await runner.run(request({ tools: [tool] }));
+
+		expect(result).toEqual({ status: "error", error: "Tool step limit (8) reached before a final response" });
+		expect(executions).toBe(8);
+	});
+
+	test("aborts while a tool is running", async () => {
+		const controller = new AbortController();
+		const started = Promise.withResolvers<void>();
+		const call = toolCall("call-abort", "lookup", {});
+		const tool = toolSpec("lookup", async (_input, signal) => {
+			started.resolve();
+			await new Promise<void>((resolve) => {
+				if (signal.aborted) return resolve();
+				signal.addEventListener("abort", () => resolve(), { once: true });
+			});
+			return { content: "LATE" };
+		});
+		let requests = 0;
+		const stream: StreamFunction = () => {
+			requests++;
+			return streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }, toolDone([call])]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), { stream, retryDelayMs: 0, tools: [tool] });
+
+		const pending = runner.run(request({ tools: [tool], signal: controller.signal }));
+		await started.promise;
+		controller.abort();
+
+		expect(await pending).toEqual({ status: "aborted" });
+		expect(requests).toBe(1);
+	});
+
+	test("unknown tool calls become error results", async () => {
+		const call = toolCall("call-unknown", "bash", {});
+		let requests = 0;
+		const stream: StreamFunction = () => {
+			requests++;
+			if (requests === 1) return streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }, toolDone([call])]);
+			return streamOf([textDone("DONE")]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), { stream, retryDelayMs: 0 });
+
+		const result = await runner.run(request({ tools: [] }));
+
+		if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		expect(result.toolCalls?.[0]?.error).toContain('Tool "bash" is not available');
+	});
+
+	test("resolves requested tool names", () => {
+		const tool = toolSpec("lookup", async () => ({ content: "OK" }));
+		const runner = new PiTurnRunner(registry({ model }), { tools: [tool] });
+
+		expect(runner.getTools(["lookup", "missing", "lookup"]).map((entry) => entry.name)).toEqual(["lookup"]);
+		expect(runner.getTools([])).toEqual([]);
+	});
+
+	test("caps stored tool previews while giving the model the full result", async () => {
+		const contexts: Context[] = [];
+		const call = toolCall("call-long", "lookup", {});
+		const full = "z".repeat(5000);
+		const tool = toolSpec("lookup", async () => ({ content: full }));
+		let requests = 0;
+		const stream: StreamFunction = (_model, context) => {
+			contexts.push(context);
+			requests++;
+			if (requests === 1) return streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }, toolDone([call])]);
+			return streamOf([textDone("DONE")]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), { stream, retryDelayMs: 0, tools: [tool] });
+
+		const result = await runner.run(request({ tools: [tool] }));
+
+		if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		expect(result.toolCalls?.[0]?.output).toContain("truncated 904 bytes");
+		expect(contexts[1]?.messages[2]).toMatchObject({
+			role: "toolResult",
+			content: [{ type: "text", text: full }],
+		});
+	});
+
+	test("errors when tool calls arrive without an assistant message", async () => {
+		const call = toolCall("call-no-message", "lookup", {});
+		const tool = toolSpec("lookup", async () => ({ content: "OK" }));
+		const stream: StreamFunction = () =>
+			streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }]);
+		const runner = new PiTurnRunner(registry({ model }), { stream, retryDelayMs: 0, tools: [tool] });
+
+		const result = await runner.run(request({ tools: [tool] }));
+
+		expect(result).toEqual({
+			status: "error",
+			error: "Model returned tool calls without an assistant message",
+		});
 	});
 
 	test("effectiveThinking keeps off local and clamps other levels", () => {

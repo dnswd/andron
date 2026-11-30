@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { normalizeToolNames } from "../core/tools.ts";
 import { DEFAULT_SETTINGS, THINKING_LEVELS, type SessionConfig, type ThinkingLevel } from "../core/types.ts";
 
 export interface StoredConfig {
@@ -28,6 +29,7 @@ function sanitize(raw: unknown): StoredConfig | null {
 			if (typeof entry !== "object" || entry === null) continue;
 			const p = entry as Record<string, unknown>;
 			if (typeof p.name !== "string" || typeof p.provider !== "string" || typeof p.modelId !== "string") continue;
+			const tools = normalizeToolNames(Array.isArray(p.tools) ? p.tools.filter((value) => typeof value === "string") : p.tools);
 			participants.push({
 				id: typeof p.id === "string" ? p.id : `${participants.length}-${Date.now().toString(36)}`,
 				name: p.name,
@@ -39,6 +41,7 @@ function sanitize(raw: unknown): StoredConfig | null {
 					typeof p.systemPromptFile === "string" && !/[/\\]/.test(p.systemPromptFile)
 						? p.systemPromptFile
 						: undefined,
+				...(tools && tools.length > 0 ? { tools } : {}),
 			});
 		}
 	}

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { renderTopicWithAttachments } from "./mentions.ts";
 import type { TurnRunner } from "./turn-runner.ts";
+import type { ToolCallRecord, ToolSpec } from "./tools.ts";
 import {
 	approvalRevisionPrompt,
 	discussantPrompt,
@@ -63,10 +64,11 @@ interface TurnSpec {
 	system: string;
 	prompt: string;
 	maxTokens?: number;
+	tools?: readonly ToolSpec[];
 }
 
 type TurnOutcome =
-	| { status: "ok"; text: string; thinking: string; usage: ModelUsage }
+	| { status: "ok"; text: string; thinking: string; usage: ModelUsage; toolCalls?: ToolCallRecord[] }
 	| { status: "aborted" }
 	| { status: "error"; error: string };
 
@@ -350,6 +352,7 @@ export class DiscussionEngine {
 		content: string;
 		thinking?: string;
 		quorum?: boolean;
+		toolCalls?: ToolCallRecord[];
 	}): TranscriptMessage {
 		const message: TranscriptMessage = {
 			id: this.#nextMessageId++,
@@ -360,6 +363,7 @@ export class DiscussionEngine {
 			content: input.content,
 			thinking: input.thinking,
 			quorum: input.quorum,
+			toolCalls: input.toolCalls,
 			timestamp: Date.now(),
 		};
 		this.messages.push(message);
@@ -448,6 +452,7 @@ export class DiscussionEngine {
 			system: pair.system,
 			prompt: pair.prompt,
 			maxTokens: this.config.settings.maxOutputTokens,
+			tools: this.#toolsFor(participant),
 		});
 		if (outcome.status === "aborted") return "aborted";
 		const steered = epoch !== this.#steerEpoch;
@@ -493,6 +498,7 @@ export class DiscussionEngine {
 				kind: "discussion",
 				content: text,
 				thinking: outcome.thinking || undefined,
+				toolCalls: outcome.toolCalls,
 			});
 			this.#emit({ type: "participant", participantId: participant.id });
 		}
@@ -608,6 +614,7 @@ export class DiscussionEngine {
 			system: pair.system,
 			prompt: pair.prompt,
 			maxTokens: this.config.settings.maxOutputTokens,
+			tools: this.#toolsFor(participant),
 		});
 		if (outcome.status === "aborted") return "aborted";
 		if (outcome.status === "error") {
@@ -653,6 +660,7 @@ export class DiscussionEngine {
 				kind: "review",
 				content: `Approved report v${this.reportVersion}.`,
 				thinking: outcome.thinking || undefined,
+				toolCalls: outcome.toolCalls,
 			});
 			this.#emit({ type: "participant", participantId: participant.id });
 			this.#emit({ type: "approvals", ids: [...this.approved] });
@@ -676,6 +684,7 @@ export class DiscussionEngine {
 			kind: "review",
 			content: feedback,
 			thinking: outcome.thinking || undefined,
+			toolCalls: outcome.toolCalls,
 		});
 		this.#emit({ type: "participant", participantId: participant.id });
 		this.#emit({ type: "approvals", ids: [...this.approved] });
@@ -816,6 +825,13 @@ export class DiscussionEngine {
 		target.turns++;
 	}
 
+	#toolsFor(participant: ParticipantConfig): readonly ToolSpec[] | undefined {
+		const names = participant.tools ?? [];
+		if (names.length === 0) return undefined;
+		const tools = this.#turnRunner.getTools?.(names) ?? [];
+		return tools.length > 0 ? tools : undefined;
+	}
+
 	async #runTurn(spec: TurnSpec): Promise<TurnOutcome> {
 		const runtime = this.runtime.get(spec.participantId);
 		const controller = new AbortController();
@@ -836,6 +852,7 @@ export class DiscussionEngine {
 				prompt: spec.prompt,
 				maxTokens: spec.maxTokens,
 				signal: controller.signal,
+				...(spec.tools && spec.tools.length > 0 ? { tools: spec.tools } : {}),
 				onAttemptStart: () => {
 					this.partial = "";
 					this.partialThinking = "";
@@ -853,7 +870,13 @@ export class DiscussionEngine {
 			});
 			if (controller.signal.aborted) return { status: "aborted" };
 			if (result.status !== "ok") return result;
-			return { status: "ok", text: result.text, thinking: result.thinking, usage: result.usage };
+			return {
+				status: "ok",
+				text: result.text,
+				thinking: result.thinking,
+				usage: result.usage,
+				...(result.toolCalls?.length ? { toolCalls: result.toolCalls } : {}),
+			};
 		} catch (error) {
 			if (controller.signal.aborted) return { status: "aborted" };
 			return { status: "error", error: error instanceof Error ? error.message : String(error) };

@@ -1,3 +1,5 @@
+import type { ToolCallRecord } from "./tools.ts";
+
 /** Shared domain types for the discussion harness. */
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -37,6 +39,8 @@ export interface ParticipantConfig {
 	systemPrompt?: string;
 	/** Prompt-library file (relative to the prompts dir) reloaded at each new session start. */
 	systemPromptFile?: string;
+	/** Enabled tool names; undefined/empty means no tools. */
+	tools?: string[];
 }
 
 export interface MomConfig {
@@ -110,6 +114,8 @@ export interface TranscriptMessage {
 	/** Provider reasoning summary. User-visible only; never serialized into prompts for other agents. */
 	thinking?: string;
 	quorum?: boolean;
+	/** Tool calls executed during this turn (preview-capped). */
+	toolCalls?: ToolCallRecord[];
 	timestamp: number;
 }
 

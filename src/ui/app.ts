@@ -2,6 +2,7 @@ import type { Component, TUI } from "@oh-my-pi/pi-tui";
 import type { PromptLibrary } from "../adapters/prompt-library.ts";
 import { PiTurnRunner } from "../adapters/pi-turn-runner.ts";
 import { resolveTopicMentions } from "../adapters/topic-files.ts";
+import { createReadTool } from "../adapters/tools/read.ts";
 import type { ConfigStore, StoredConfig } from "../adapters/config-store.ts";
 import { DiscussionEngine } from "../core/engine.ts";
 import type { Catalog, ModelOption } from "../adapters/catalog.ts";
@@ -96,7 +97,7 @@ export class App implements Component {
 			this.#artifactWarning = error ?? "";
 			this.#ui.requestRender();
 		});
-		this.#runner = new PiTurnRunner(catalog.registry);
+		this.#runner = new PiTurnRunner(catalog.registry, { tools: [createReadTool(process.cwd())] });
 		this.#config = configFromStored(stored, catalog);
 		this.#sessions = sessions.slice();
 		this.#screen = this.#sessions.length > 0 ? this.#makeSessions() : this.#makeSetup();

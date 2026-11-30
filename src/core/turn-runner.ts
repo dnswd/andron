@@ -1,3 +1,4 @@
+import type { ToolCallRecord, ToolSpec } from "./tools.ts";
 import type { ModelUsage, ThinkingLevel, TurnKind } from "./types.ts";
 
 export interface TurnRequest {
@@ -10,6 +11,12 @@ export interface TurnRequest {
 	prompt: string;
 	maxTokens?: number;
 	signal: AbortSignal;
+	/** Resolved tool definitions for this turn; absent/empty preserves the no-tool request shape. */
+	tools?: readonly ToolSpec[];
+	/** Invoked when a tool call starts executing. */
+	onToolStart?(call: ToolCallRecord): void;
+	/** Invoked after a tool call finishes (success or error). */
+	onToolEnd?(call: ToolCallRecord): void;
 	/**
 	 * Called before each transport attempt (1-based), including the first.
 	 * Retries invoke it again so consumers can clear live accumulators before
@@ -23,7 +30,7 @@ export interface TurnRequest {
 }
 
 export type TurnResult =
-	| { status: "ok"; text: string; thinking: string; usage: ModelUsage }
+	| { status: "ok"; text: string; thinking: string; usage: ModelUsage; toolCalls?: ToolCallRecord[] }
 	| { status: "aborted" }
 	| { status: "error"; error: string };
 
@@ -37,4 +44,6 @@ export interface TurnRunner {
 	run(request: TurnRequest): Promise<TurnResult>;
 	/** Model-clamped thinking level actually used for a request. */
 	effectiveThinking(provider: string, modelId: string, requested: ThinkingLevel): ThinkingLevel;
+	/** Resolve configured tool names to available definitions (unknown names are dropped). */
+	getTools?(names: readonly string[]): readonly ToolSpec[];
 }

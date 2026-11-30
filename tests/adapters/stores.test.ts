@@ -118,6 +118,8 @@ const REJECTION_SCENES: RejectionScene[] = [
 	{ name: "participant with unknown thinking", damage: (raw) => { firstParticipant(raw).thinking = "hyper"; } },
 	{ name: "participant with non-string prompt", damage: (raw) => { firstParticipant(raw).systemPrompt = 7; } },
 	{ name: "participant with non-string prompt file", damage: (raw) => { firstParticipant(raw).systemPromptFile = 7; } },
+	{ name: "participant with non-array tools", damage: (raw) => { firstParticipant(raw).tools = "read"; } },
+	{ name: "participant with non-string tool", damage: (raw) => { firstParticipant(raw).tools = ["read", 7]; } },
 	{ name: "missing mom", damage: (raw) => { delete configOf(raw).mom; } },
 	{ name: "non-object mom", damage: (raw) => { configOf(raw).mom = "minutes"; } },
 	{ name: "mom without model", damage: (raw) => { configOf(raw).mom = { name: "M", provider: "p" }; } },
@@ -149,6 +151,29 @@ const REJECTION_SCENES: RejectionScene[] = [
 	{ name: "message with non-string thinking", damage: (raw) => { raw.messages = [message({ thinking: 5 })]; } },
 	{ name: "message with non-boolean quorum", damage: (raw) => { raw.messages = [message({ quorum: "yes" })]; } },
 	{ name: "message with non-number timestamp", damage: (raw) => { raw.messages = [message({ timestamp: "now" })]; } },
+	{ name: "message with non-array tool calls", damage: (raw) => { raw.messages = [message({ toolCalls: {} })]; } },
+	{
+		name: "message with malformed tool call",
+		damage: (raw) => { raw.messages = [message({ toolCalls: [null] })]; },
+	},
+	{
+		name: "message tool call missing input",
+		damage: (raw) => {
+			raw.messages = [message({ toolCalls: [{ id: "t", name: "read", startedAt: 1 }] })];
+		},
+	},
+	{
+		name: "message tool call with non-string output",
+		damage: (raw) => {
+			raw.messages = [message({ toolCalls: [{ id: "t", name: "read", input: {}, startedAt: 1, output: 5 }] })];
+		},
+	},
+	{
+		name: "message tool call with non-number end",
+		damage: (raw) => {
+			raw.messages = [message({ toolCalls: [{ id: "t", name: "read", input: {}, startedAt: 1, endedAt: "now" }] })];
+		},
+	},
 	{ name: "non-array notes history", damage: (raw) => { raw.notesHistory = {}; } },
 	{ name: "malformed notes history entry", damage: (raw) => { raw.notesHistory = [null]; } },
 	{ name: "notes history without round", damage: (raw) => { raw.notesHistory = [{ text: "n" }]; } },
@@ -429,6 +454,7 @@ describe("session store", () => {
 						thinking: "high",
 						systemPrompt: "Be terse",
 						systemPromptFile: "ada.md",
+						tools: ["read", "bash"],
 					},
 					{ id: "bob", name: "Bob", provider: "p", modelId: "m", thinking: "off", systemPromptFile: "bob.md" },
 				],
@@ -446,6 +472,16 @@ describe("session store", () => {
 					content: "hi",
 					thinking: "because",
 					quorum: true,
+					toolCalls: [
+						{
+							id: "tool-1",
+							name: "read",
+							input: { path: "a.txt" },
+							output: "DATA",
+							startedAt: 2,
+							endedAt: 3,
+						},
+					],
 					timestamp: 2,
 				},
 				{ id: 4, role: "system", authorId: null, authorName: "System", kind: "system", content: "notice", timestamp: 3 },
@@ -495,6 +531,8 @@ describe("session store", () => {
 		}
 		const engine = new DiscussionEngine(restored.config, idleRunner, restored);
 		expect(engine.messages.map((entry) => entry.id)).toEqual([3, 4]);
+		expect(engine.messages[0]?.toolCalls?.[0]).toMatchObject({ id: "tool-1", name: "read", output: "DATA" });
+		expect(engine.config.participants[0]?.tools).toEqual(["read", "bash"]);
 		expect([...engine.approved]).toEqual(["ada"]);
 		expect(engine.runtime.get("ada")?.usage.total).toBe(3);
 		expect(engine.runtime.get("ada")?.error).toBe("warn");
@@ -543,6 +581,7 @@ describe("config store", () => {
 					thinking: "high",
 					systemPrompt: "PERSONA",
 					systemPromptFile: "../escape.md",
+					tools: ["read", "read", "bash"],
 				},
 			],
 			mom: null,
@@ -552,10 +591,49 @@ describe("config store", () => {
 		const loaded = await store.load();
 		expect(loaded?.participants[0]?.systemPrompt).toBe("PERSONA");
 		expect(loaded?.participants[0]?.systemPromptFile).toBeUndefined();
+		expect(loaded?.participants[0]?.tools).toEqual(["read", "bash"]);
 		expect(loaded?.settings.maxRounds).toBe(50);
 		expect(loaded?.settings.maxReportPasses).toBe(DEFAULT_SETTINGS.maxReportPasses);
 		expect(loaded?.settings.maxOutputTokens).toBe(DEFAULT_SETTINGS.maxOutputTokens);
 		expect(loaded?.lastTopic).toBe("TOPIC");
+	});
+
+	test("keeps valid prompt links and bounded numeric settings", async () => {
+		const home = await tempHome();
+		const store = createConfigStore(home);
+		await store.save({
+			participants: [
+				{ id: "a", name: "A", provider: "p", modelId: "m", thinking: "low", systemPromptFile: "ada.md" },
+			],
+			mom: { name: "M", provider: "p", modelId: "m", systemPromptFile: "../escape.md" },
+			settings: { maxRounds: 6, maxReportPasses: 4, steerBehavior: "interrupt", maxOutputTokens: 5000 },
+			lastTopic: "T",
+		});
+
+		const loaded = await store.load();
+		expect(loaded?.participants[0]?.systemPromptFile).toBe("ada.md");
+		expect(loaded?.mom?.systemPromptFile).toBeUndefined();
+		expect(loaded?.settings.maxReportPasses).toBe(4);
+		expect(loaded?.settings.maxOutputTokens).toBe(5000);
+	});
+
+	test("drops invalid tool allowlists", async () => {
+		const home = await tempHome();
+		await writeFile(
+			join(home, "config.json"),
+			JSON.stringify({
+				participants: [
+					{ id: "a", name: "A", provider: "p", modelId: "m", thinking: "low", tools: "read" },
+					{ id: "b", name: "B", provider: "p", modelId: "m", thinking: "low", tools: ["read", 7] },
+				],
+				mom: null,
+				settings: {},
+				lastTopic: "T",
+			}),
+		);
+
+		const loaded = await createConfigStore(home).load();
+		expect(loaded?.participants.map((participant) => participant.tools)).toEqual([undefined, ["read"]]);
 	});
 
 	test("returns null for corrupt config", async () => {

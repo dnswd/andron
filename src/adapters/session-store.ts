@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { isRecord } from "../core/guards.ts";
+import { normalizeToolNames, type ToolCallRecord } from "../core/tools.ts";
 import {
 	emptyUsage,
 	MESSAGE_KIND_LABELS,
@@ -111,6 +112,8 @@ function sanitizeParticipant(value: unknown): ParticipantConfig | null {
 	if (typeof provider !== "string" || typeof modelId !== "string" || !isThinkingLevel(thinking)) return null;
 	if (systemPrompt !== undefined && typeof systemPrompt !== "string") return null;
 	if (systemPromptFile !== undefined && typeof systemPromptFile !== "string") return null;
+	const tools = normalizeToolNames(value.tools);
+	if (!tools) return null;
 	return {
 		id,
 		name,
@@ -119,6 +122,7 @@ function sanitizeParticipant(value: unknown): ParticipantConfig | null {
 		thinking,
 		...(typeof systemPrompt === "string" ? { systemPrompt } : {}),
 		...(typeof systemPromptFile === "string" ? { systemPromptFile } : {}),
+		...(tools.length > 0 ? { tools } : {}),
 	};
 }
 
@@ -145,6 +149,30 @@ function sanitizeAttachment(value: unknown): TopicAttachment | null {
 	return { path, content };
 }
 
+function sanitizeToolCalls(value: unknown): ToolCallRecord[] | null {
+	if (!Array.isArray(value)) return null;
+	const records: ToolCallRecord[] = [];
+	for (const entry of value) {
+		if (!isRecord(entry)) return null;
+		const { id, name, input, output, error, startedAt, endedAt } = entry;
+		if (typeof id !== "string" || typeof name !== "string") return null;
+		if (!("input" in entry) || !isFiniteNumber(startedAt)) return null;
+		if (output !== undefined && typeof output !== "string") return null;
+		if (error !== undefined && typeof error !== "string") return null;
+		if (endedAt !== undefined && !isFiniteNumber(endedAt)) return null;
+		records.push({
+			id,
+			name,
+			input,
+			...(typeof output === "string" ? { output } : {}),
+			...(typeof error === "string" ? { error } : {}),
+			startedAt,
+			...(isFiniteNumber(endedAt) ? { endedAt } : {}),
+		});
+	}
+	return records;
+}
+
 function sanitizeMessage(value: unknown): TranscriptMessage | null {
 	if (!isRecord(value)) return null;
 	const { id, role, authorId, authorName, kind, content, thinking, quorum, timestamp } = value;
@@ -154,6 +182,12 @@ function sanitizeMessage(value: unknown): TranscriptMessage | null {
 	if (thinking !== undefined && typeof thinking !== "string") return null;
 	if (quorum !== undefined && typeof quorum !== "boolean") return null;
 	if (!isFiniteNumber(timestamp)) return null;
+	let toolCalls: ToolCallRecord[] | undefined;
+	if (value.toolCalls !== undefined) {
+		const parsed = sanitizeToolCalls(value.toolCalls);
+		if (!parsed) return null;
+		toolCalls = parsed;
+	}
 	return {
 		id,
 		role,
@@ -163,6 +197,7 @@ function sanitizeMessage(value: unknown): TranscriptMessage | null {
 		content,
 		...(typeof thinking === "string" ? { thinking } : {}),
 		...(typeof quorum === "boolean" ? { quorum } : {}),
+		...(toolCalls ? { toolCalls } : {}),
 		timestamp,
 	};
 }

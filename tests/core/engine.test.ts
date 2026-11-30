@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DiscussionEngine } from "../../src/core/engine.ts";
 import type { TurnRequest, TurnResult, TurnRunner } from "../../src/core/turn-runner.ts";
+import type { ToolCallRecord, ToolSpec } from "../../src/core/tools.ts";
 import {
 	DEFAULT_SETTINGS,
 	emptyUsage,
@@ -142,6 +143,33 @@ class RetryingTurnRunner implements TurnRunner {
 	}
 }
 
+class ToolAwareRunner implements TurnRunner {
+	requests: TurnRequest[] = [];
+	#results: TurnResult[];
+	#tools: ToolSpec[];
+
+	constructor(results: TurnResult[], tools: ToolSpec[]) {
+		this.#results = results.slice();
+		this.#tools = tools;
+	}
+
+	async run(request: TurnRequest): Promise<TurnResult> {
+		this.requests.push(request);
+		const result = this.#results.shift();
+		if (!result) return { status: "error", error: "no scripted result" };
+		if (result.status === "ok") request.onDelta(result.text);
+		return result;
+	}
+
+	effectiveThinking(_provider: string, _modelId: string, requested: ThinkingLevel): ThinkingLevel {
+		return requested;
+	}
+
+	getTools(names: readonly string[]): readonly ToolSpec[] {
+		return this.#tools.filter((tool) => names.includes(tool.name));
+	}
+}
+
 function ok(text: string, thinking = ""): TurnResult {
 	return {
 		status: "ok",
@@ -208,6 +236,7 @@ describe("DiscussionEngine", () => {
 			"mom",
 		]);
 		expect(runner.requests[1]?.prompt).not.toContain("ADA_SECRET");
+		expect(runner.requests[2]?.tools).toBeUndefined();
 		expect(runner.requests[4]?.prompt).not.toContain("ADA_SECRET");
 		expect(runner.requests[4]?.prompt).not.toContain("BOB_SECRET");
 		expect(engine.messages.filter((entry) => entry.authorId === "mom").map((entry) => entry.content)).toEqual([
@@ -216,6 +245,99 @@ describe("DiscussionEngine", () => {
 			"Reviewed after Bob's approval — no changes.",
 		]);
 		expect(runner.requests.at(-1)?.kind).toBe("revision");
+	});
+
+	test("passes per-participant tools and attaches tool records", async () => {
+		const tool: ToolSpec = {
+			name: "read",
+			description: "Read a file",
+			parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+			execute: async () => ({ content: "DATA" }),
+		};
+		const record: ToolCallRecord = {
+			id: "tool-1",
+			name: "read",
+			input: { path: "file.txt" },
+			output: "DATA",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		const runner = new ToolAwareRunner(
+			[
+				{
+					status: "ok",
+					text: "ADA_READ\n<QUORUM>TRUE</QUORUM>",
+					thinking: "",
+					usage: { input: 10, output: 5, totalTokens: 15, cost: 0.001 },
+					toolCalls: [record],
+				},
+				ok("BOB_ANSWER\n<QUORUM>TRUE</QUORUM>"),
+			],
+			[tool],
+		);
+		const engine = new DiscussionEngine(
+			config({ participants: [{ ...ada, tools: ["read"] }, bob] }),
+			runner,
+		);
+		engine.subscribe((event) => {
+			if (event.type === "message" && event.message.authorId === "bob") engine.stop();
+		});
+
+		await engine.start();
+
+		expect(runner.requests[0]?.tools?.map((entry) => entry.name)).toEqual(["read"]);
+		expect(runner.requests[1]?.tools).toBeUndefined();
+		const adaMessage = engine.messages.find((entry) => entry.authorId === "ada" && entry.kind === "discussion");
+		expect(adaMessage?.toolCalls).toEqual([record]);
+		const bobMessage = engine.messages.find((entry) => entry.authorId === "bob" && entry.kind === "discussion");
+		expect(bobMessage?.toolCalls).toBeUndefined();
+	});
+
+	test("attaches tool records to review messages", async () => {
+		const tool: ToolSpec = {
+			name: "read",
+			description: "Read",
+			parameters: { type: "object", properties: {} },
+			execute: async () => ({ content: "REVIEW_DATA" }),
+		};
+		const record: ToolCallRecord = {
+			id: "tool-review",
+			name: "read",
+			input: { path: "report.md" },
+			output: "REVIEW_DATA",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		const review = {
+			status: "ok" as const,
+			text: "<APPROVED>",
+			thinking: "",
+			usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+			toolCalls: [record],
+		};
+		const runner = new ToolAwareRunner(
+			[
+				ok("ADA\n<QUORUM>TRUE</QUORUM>"),
+				ok("BOB\n<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES"),
+				ok("REPORT"),
+				review,
+				ok("REPORT"),
+				ok("<APPROVED>"),
+				ok("REPORT"),
+			],
+			[tool],
+		);
+		const engine = new DiscussionEngine(
+			config({ participants: [{ ...ada, tools: ["read"] }, { ...bob, tools: ["read"] }] }),
+			runner,
+		);
+
+		await engine.start();
+
+		const adaReview = engine.messages.find((entry) => entry.authorId === "ada" && entry.kind === "review");
+		expect(adaReview?.toolCalls).toEqual([record]);
+		expect(engine.phase).toBe("completed");
 	});
 
 	test("interleaves revisions and requires a clean approval pass", async () => {
