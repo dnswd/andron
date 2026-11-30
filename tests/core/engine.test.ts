@@ -698,7 +698,28 @@ describe("DiscussionEngine", () => {
 		expect(resumed.phase).toBe("completed");
 	});
 
-	test("three consecutive model failures stop the session", async () => {
+	test("three consecutive participant failures stop the session", async () => {
+		const error = { status: "error" as const, error: "BOOM" };
+		const runner = new ScriptedRunner([error, error, error]);
+		const engine = new DiscussionEngine(
+			config({
+				participants: [ada, bob, cy],
+				settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 2 },
+			}),
+			runner,
+		);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("stopped");
+		expect(runner.requests.filter((request) => request.kind === "discussion")).toHaveLength(3);
+		expect(runner.requests.filter((request) => request.kind === "notes")).toHaveLength(0);
+		expect(
+			engine.messages.some((entry) => entry.content.includes("Three consecutive discussion or review failures")),
+		).toBe(true);
+	});
+
+	test("a successful notes turn resets the consecutive-failure streak", async () => {
 		const error = { status: "error" as const, error: "BOOM" };
 		const runner = new ScriptedRunner([
 			error,
@@ -706,16 +727,21 @@ describe("DiscussionEngine", () => {
 			ok("NOTES"),
 			ok("REPORT"),
 			error,
+			error,
+			error,
 		]);
 		const engine = new DiscussionEngine(
-			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 2 } }),
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 3 } }),
 			runner,
 		);
 
 		await engine.start();
 
 		expect(engine.phase).toBe("stopped");
-		expect(engine.messages.some((entry) => entry.content.includes("Three consecutive model failures"))).toBe(true);
+		expect(runner.requests.filter((request) => request.kind === "review")).toHaveLength(3);
+		expect(
+			engine.messages.some((entry) => entry.content.includes("Three consecutive discussion or review failures")),
+		).toBe(true);
 	});
 
 	test("notes failure is non-fatal and does not block reporting", async () => {

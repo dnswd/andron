@@ -54,10 +54,10 @@ export function supportedThinkingLevels(
 	provider: string,
 	id: string,
 ): readonly ThinkingLevel[] {
-	const model = registry.find(provider, id);
+	const model = findModel(registry, provider, id);
 	if (!model?.reasoning) return ["off"];
-	const efforts = (model.thinking?.efforts ?? []) as ThinkingLevel[];
-	return ["off", ...efforts.filter((effort) => effort !== "off")];
+	const efforts = new Set((model.thinking?.efforts ?? []).map((effort) => String(effort)));
+	return THINKING_LEVELS.filter((level) => level === "off" || efforts.has(level));
 }
 
 /** Clamp a desired level to the model's ladder: exact match, else the nearest lower tier. */

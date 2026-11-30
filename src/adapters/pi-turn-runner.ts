@@ -134,7 +134,7 @@ export class PiTurnRunner implements TurnRunner {
 					maxTokens: request.maxTokens,
 					...(clamped === "off"
 						? { disableReasoning: true }
-						: { reasoning: REASONING_EFFORT[clamped] }),
+						: { reasoning: REASONING_EFFORT[clamped] ?? Effort.Medium }),
 				},
 			);
 			for await (const event of stream) {

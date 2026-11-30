@@ -463,7 +463,9 @@ export class DiscussionEngine {
 			);
 		}
 		if (roundFinished) this.#emit({ type: "round", round: this.round });
-		if (failed && this.#consecutiveErrors >= 3) throw new Error("Three consecutive model failures; stopping session");
+		if (failed && this.#consecutiveErrors >= 3) {
+			throw new Error("Three consecutive discussion or review failures; stopping session");
+		}
 		return "ok";
 	}
 
@@ -487,6 +489,7 @@ export class DiscussionEngine {
 		} else {
 			this.notes = outcome.text;
 			this.notesHistory.push({ round, text: outcome.text, timestamp: Date.now() });
+			this.#consecutiveErrors = 0;
 			this.#emit({ type: "notes", text: this.notes });
 		}
 
@@ -569,7 +572,9 @@ export class DiscussionEngine {
 				kind: "system",
 				content: `${participant.name} could not review the report: ${outcome.error}`,
 			});
-			if (this.#consecutiveErrors >= 3) throw new Error("Three consecutive model failures; stopping session");
+			if (this.#consecutiveErrors >= 3) {
+				throw new Error("Three consecutive discussion or review failures; stopping session");
+			}
 			return "ok";
 		}
 		this.#consecutiveErrors = 0;
@@ -705,10 +710,6 @@ export class DiscussionEngine {
 	}
 
 	async #runTurn(spec: TurnSpec): Promise<TurnOutcome> {
-		return this.#attempt(spec);
-	}
-
-	async #attempt(spec: TurnSpec): Promise<TurnOutcome> {
 		const runtime = this.runtime.get(spec.participantId);
 		const controller = new AbortController();
 		this.#activeAbort = controller;

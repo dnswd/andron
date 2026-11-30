@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import type { Model } from "@oh-my-pi/pi-ai";
 import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent";
 import {
 	clampThinkingLevel,
 	findModel,
+	loadCatalog,
 	modelKey,
 	supportedThinkingLevels,
 } from "../../src/adapters/catalog.ts";
@@ -49,5 +50,66 @@ describe("thinking capability catalog", () => {
 		expect(findModel(registry(undefined, [fallback]), "p", "m")).toBe(fallback);
 		expect(findModel(registry(undefined), "p", "missing")).toBeUndefined();
 		expect(modelKey("p", "m")).toBe("p/m");
+	});
+
+	test("filters unknown efforts and keeps canonical ladder order", () => {
+		const catalog = registry(model(["high", "turbo", "low"]));
+		expect(supportedThinkingLevels(catalog, "p", "m")).toEqual(["off", "low", "high"]);
+		expect(clampThinkingLevel(catalog, "p", "m", "max")).toBe("high");
+
+		const unknownTop = registry(model(["low", "turbo"]));
+		expect(supportedThinkingLevels(unknownTop, "p", "m")).toEqual(["off", "low"]);
+		expect(clampThinkingLevel(unknownTop, "p", "m", "max")).toBe("low");
+	});
+
+	test("uses the id fallback for thinking ladders", () => {
+		const fallback = model(["low", "high"]);
+		const catalog = registry(undefined, [fallback]);
+		expect(supportedThinkingLevels(catalog, "other", "m")).toEqual(["off", "low", "high"]);
+		expect(clampThinkingLevel(catalog, "other", "m", "medium")).toBe("low");
+	});
+
+	test("loads available models deduplicated and sorted by key", async () => {
+		const available = [
+			{ provider: "b", id: "two", name: "Two", contextWindow: 2, maxTokens: 20 },
+			{ provider: "a", id: "one", name: "One", contextWindow: 1, maxTokens: 10 },
+			{ provider: "a", id: "one", name: "Duplicate", contextWindow: 1, maxTokens: 10 },
+		];
+		class FakeRegistry {
+			static instance: FakeRegistry | undefined;
+			refreshCalls = 0;
+			backgroundCalls = 0;
+
+			constructor(readonly auth: unknown) {
+				FakeRegistry.instance = this;
+			}
+
+			async refresh(): Promise<void> {
+				this.refreshCalls++;
+			}
+
+			refreshInBackground(): void {
+				this.backgroundCalls++;
+			}
+
+			async awaitBackgroundRefresh(): Promise<void> {}
+
+			getAvailable() {
+				return available;
+			}
+		}
+		mock.module("@oh-my-pi/pi-coding-agent", () => ({
+			discoverAuthStorage: async () => "AUTH",
+			ModelRegistry: FakeRegistry,
+		}));
+
+		const catalog = await loadCatalog();
+
+		expect(catalog.options.map((option) => option.key)).toEqual(["a/one", "b/two"]);
+		expect(catalog.options[0]?.name).toBe("One");
+		expect(catalog.registry).toBeInstanceOf(FakeRegistry);
+		expect(FakeRegistry.instance?.auth).toBe("AUTH");
+		expect(FakeRegistry.instance?.refreshCalls).toBe(1);
+		expect(FakeRegistry.instance?.backgroundCalls).toBe(1);
 	});
 });
