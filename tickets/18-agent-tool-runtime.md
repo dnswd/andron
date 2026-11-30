@@ -109,3 +109,11 @@ Milestone split:
 5. `26` — sidebar file-edit history.
 
 Snapshot-schema gate: adding `toolCalls`/`fileMutations` to `PersistedSessionState` requires corresponding `src/adapters/session-store.ts` sanitize/validation updates and tests in the same change, with the edited adapter file at 100.00% lines and functions.
+
+## Milestone progress (2026-11-30)
+
+Milestone 1 (`18` + `21`) is complete in `0cde611`/`fbcb27d`/`bb627f0`: the core `ToolSpec`/`ToolCallRecord` seam, the multi-step pi-ai tool loop, persisted `toolCalls`, per-participant `tools` allowlists, the read tool, and config/snapshot sanitizers. No UI surface yet.
+
+Remaining: `19` tool-call visibility, `20` per-agent UI/permissions (AgentForm must preserve and allow `tools`), `22` edit, `23` shell, `24` search, `25` browser, `26` file history.
+
+Note: tool inputs are persisted raw/unredacted until ticket 19 adds presentation/redaction.

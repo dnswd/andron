@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P1
 - **Type:** Feature
-- **Status:** Blocked — depends on 18
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `0cde611`, `fbcb27d`, `bb627f0`
 - **Area:** new `src/adapters/tools/read.ts`, `src/core/turn-runner.ts`
 - **Source:** "read tool (ala oh-my-pi)"
 - **Found:** 2026-11-30
@@ -68,3 +69,13 @@ Recommendation: start with the minimal adapter to keep the runtime epic moving; 
 
 - Blocked by 18 (tool loop). Read-only, so it can be the first tool enabled by default for participants.
 - Ticket 27 defines the writer-artifact read contract (manifest refs, snapshot-first ordering, typed errors). If the read tool exposes `andron://` artifact refs, implement them there rather than exposing `$ANDRON_HOME` paths.
+
+## Resolution (2026-11-30)
+
+- Added a workspace-confined `read` tool with streaming line paging for large files, offset/limit/truncation reporting, invalid-UTF-8 handling, and directory listings.
+- NUL detection scans the full buffer window (caveat: NUL bytes beyond the window are not detected); per-tool timeouts are 30s and per-turn 600s, with a 256 KiB line guard.
+- `fbcb27d` added paging and timeout bounds; `bb627f0` contained tool throws and stream aborts.
+- Tests cover confinement, paging, truncation, encoding, directory listing, and timeout/abort paths.
+- Accepted limitations: NUL beyond the scan window, O(offset) scanning, and line-based offsets that cannot resume inside a line.
+
+Verification: verifier PASS; `bun test` 294 pass / 0 fail; `bun run typecheck` clean; read tool and turn-runner at 100.00% lines and functions; no `any`/new `as` in production changes.

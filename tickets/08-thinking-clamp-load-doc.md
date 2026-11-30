@@ -1,7 +1,8 @@
 # 08 — "Clamped at load" is not implemented; details pane shows the requested level
 
 - **Severity:** Low
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `c851611`
 - **Area:** `README.md`, `src/adapters/config-store.ts`, `src/ui/setup/screen.ts`, `src/ui/discussion/screen.ts`
 - **Found:** 2026-11-30
 - **Evidence:** code inspection
@@ -65,3 +66,11 @@ Tradeoff: clamping at load requires the catalog and credentials to be available;
 ## Post-baseline notes (2026-11-30)
 
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+
+## Resolution (2026-11-30)
+
+- The details pane now displays `engine.effectiveThinking` (the clamped value) rather than the requested level.
+- README uses the Option B wording for the load-time clamp.
+- Added a deterministic details golden (24 model rows plus a sentinel) and behavior assertions for the rendered level.
+
+Verification: verifier PASS; `bun test` 294 pass / 0 fail; `bun run typecheck` clean; changed line covered; no `any`/new `as` in production changes.

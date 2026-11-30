@@ -11,8 +11,8 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 ## Counts (2026-11-30)
 
 - **Total:** 27
-- **Resolved:** 15 — `01`, `02`, `03`, `06`, `07`, `09`, `10`, `11`, `12`, `13`, `14`, `15`, `16`, `17`, `27`
-- **Open:** 12
+- **Resolved:** 17 — `01`, `02`, `03`, `06`, `07`, `08`, `09`, `10`, `11`, `12`, `13`, `14`, `15`, `16`, `17`, `21`, `27`
+- **Open:** 10 — `04`, `05`, `18`, `19`, `20`, `22`, `23`, `24`, `25`, `26`
 - **Open — clarified:** 0
 
 ## Resolved commit index
@@ -36,6 +36,10 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 | `01a6542` | 16 (follow-up) |
 | `48b0683` | 17, 27 |
 | `609d235` | 17, 27 (security/lifecycle fix) |
+| `c851611` | 08 |
+| `0cde611` | 18 milestone 1, 21 |
+| `fbcb27d` | 21 (read/timeout fixes) |
+| `bb627f0` | 21 (throw/abort fixes) |
 | `ac53ffa` | Ticket documentation (initial backlog commit) |
 | `2e10998` | Ticket testing policy and re-triage |
 | `7809f3a` | Ticket 27 cross-reference correction |
@@ -54,5 +58,5 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 - **Editor migration workstream:** resolved (`10` + `11` + `12`).
 - **UI policy:** `13` is resolved; remaining UI work follows the golden-file policy.
 - **Ordering:** `14` and `16` resolved; writer usage and reporting sequence landed.
-- **Tool runtime milestones:** `18` splits into `18`+`21` → `19`+`20` → `22`+`24` → `23`+`25` → `26`.
-- **Cleanup/fold:** `04`, `05`, `08` are cleanup or fold into adjacent work.
+- **Tool runtime milestones:** milestone 1 (`18` + `21`) complete; tool runtime epic `18` remains open. Next: `19`+`20` → `22`+`24` → `23`+`25` → `26`.
+- **Cleanup/fold:** `04`, `05` are cleanup or fold into adjacent work (`08` resolved).
