@@ -97,3 +97,16 @@ toolCalls?: ToolCallRecord[];
 - 27 — artifact-read complaint; needs repro and may fold into 21.
 
 Implement 18 first with one read-only tool, then add tools behind permissions. Do not ship shell/browser enabled by default.
+
+## Post-baseline notes (2026-11-30)
+
+Milestone split:
+
+1. `18` + `21` — runtime plus the read tool.
+2. `19` + `20` — tool-call visibility and per-agent permissions.
+3. `22` + `24` — edit tool and search tools (grep/glob).
+4. `23` + `25` — shell and browser/CDP tools.
+5. `26` — sidebar file-edit history.
+
+Snapshot-schema gate: adding `toolCalls`/`fileMutations` to `PersistedSessionState` requires corresponding `src/adapters/session-store.ts` sanitize/validation updates and tests in the same change, with the edited adapter file at 100.00% lines and functions.
+

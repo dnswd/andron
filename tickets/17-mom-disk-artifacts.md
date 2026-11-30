@@ -76,3 +76,12 @@ Path decision: keep artifacts under `$ANDRON_HOME` (consistent with sessions, no
 - Ticket 14 (writer usage) is independent but both touch writer accounting.
 - Ticket 16 (clarified): the writer revises after every review; only revisions that change the draft bump `reportVersion` and emit `report`. No-op revisions must not create or overwrite an artifact.
 - Ticket 27 specifies commit ordering and the read contract (manifest, reconciliation, typed errors); implement together.
+
+## Post-baseline notes (2026-11-30)
+
+- Pair with ticket 27: 17 owns the write path/layout/manifest; 27 adds the read contract and reconciliation.
+- The session snapshot must be durable before the artifact write (use the resolved ticket 02 ordering); the artifact is derived, never the source of truth.
+- No-op revisions (ticket 16) create no version artifact.
+- UI path announcement follows the UI changed-lines policy; adapter/artifact code is `src/adapters/**` and must remain at 100.00% lines and functions for the edited file.
+- UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+

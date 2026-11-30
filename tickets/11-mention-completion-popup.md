@@ -62,3 +62,7 @@ Blink-cmp-style completion:
 
 - Ticket 10 (Editor migration) makes this straightforward; pi-tui's built-in `@` provider may cover most of it if its file walker is acceptable.
 - No protocol or persistence change.
+
+## Post-baseline notes (2026-11-30)
+
+- UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.

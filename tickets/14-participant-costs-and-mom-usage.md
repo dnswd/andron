@@ -61,3 +61,11 @@ The roster shows per-participant tokens but not cost, while the header shows onl
 - If the tool epic lands, tool-call tokens must be included in the owning turn's usage; keep `#accumulate` as the single accounting point.
 - Ticket 16 adds one writer revision call per participant review, including approvals; those extra writer turns must be counted here.
 - Ticket 17 (disk artifacts) should not duplicate usage; it is a derived artifact.
+
+## Post-baseline notes (2026-11-30)
+
+- Adding `momUsage` changes `PersistedSessionState`; per the snapshot-schema gate, extend `src/adapters/session-store.ts` sanitize/validation and its tests in the same change. `session-store.ts` is `src/adapters/**`, so the whole edited file must stay at 100.00% lines and functions.
+- Land this **before ticket 16**: writer revision/verification calls introduced by 16 must be counted in `momUsage`.
+- The UI roster/cost lines follow the UI changed-lines policy (behavior-test coverage for changed logic; whole-file 100% not required).
+- UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+

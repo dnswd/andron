@@ -61,3 +61,7 @@ Tradeoff: clamping at load requires the catalog and credentials to be available;
 ## Notes
 
 `effectiveThinking` for a model missing from the registry falls back to `off` via `supportedThinkingLevels`, while `findModel` has a provider/id fallback. Consider aligning those two lookups in the same change (see ticket 09, item 2).
+
+## Post-baseline notes (2026-11-30)
+
+- UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.

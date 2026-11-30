@@ -57,3 +57,7 @@ Copying *from* the app is terminal-side, but once mouse tracking is enabled (tic
 
 - Ticket 10 (Editor migration) solves paste for free; do that rather than maintaining two editors.
 - Ticket 13 (mouse tracking) may affect terminal selection; note the interaction in the final hints/docs.
+
+## Post-baseline notes (2026-11-30)
+
+- UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.

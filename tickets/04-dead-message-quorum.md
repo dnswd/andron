@@ -70,3 +70,7 @@ Delete-it verification: `rg "message\.quorum|quorum\?:" src` returns nothing.
 ## Notes
 
 `ParticipantRuntime.quorum` remains the source of truth for the roster and for consensus; this ticket is only about the per-message copy.
+
+## Post-baseline notes (2026-11-30)
+
+- UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.

@@ -63,3 +63,11 @@ The roster sidebar shows participants, quorum, tokens, and the Minutes block; it
 - Blocked by 18 and 22 (and optionally 23 if shell commands are counted; recommend file mutations only).
 - Dedupe by path for display but keep the ordered journal for the detail view/export.
 - The sidebar is already dense; consider a dedicated overlay if the section does not fit with MINUTES.
+
+## Post-baseline notes (2026-11-30)
+
+- Adding `fileMutations` changes `PersistedSessionState`: extend `src/adapters/session-store.ts` sanitize/validation and its tests in the same change (snapshot-schema gate); the edited adapter file must stay at 100.00% lines and functions.
+- Blocked by `18` (tool runtime) and `22` (edit tool); it is the last milestone in the split listed in ticket 18.
+- Sidebar render changes follow the UI changed-lines policy (behavior-test coverage for changed logic; whole-file 100% not required).
+- UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+

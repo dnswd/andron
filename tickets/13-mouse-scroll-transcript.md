@@ -72,3 +72,7 @@ if (routeSgrMouseInput(data, (event) => {
 
 - Ticket 12: enabling mouse capture affects text selection; cross-reference the external-editor fallback.
 - `ScrollView` follow semantics are already correct for keyboard; reuse them for wheel instead of inventing a separate flag.
+
+## Post-baseline notes (2026-11-30)
+
+- UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.

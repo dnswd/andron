@@ -166,3 +166,10 @@ Additional UI rules:
 - Ticket 21 (read tool) for agent-facing reads; define refs through the adapter, not by exposing `$ANDRON_HOME` paths.
 - No `artifact://`/`local://` scheme is introduced. If an agent-facing URI is desired, define a session-scoped scheme (e.g. `andron://report/v2`) in ticket 21 with this adapter as the resolver.
 - Ticket 14 (writer usage) is independent; ticket 17 must not write empty usage or empty artifacts.
+
+## Post-baseline notes (2026-11-30)
+
+- `17` is the write prerequisite (layout, manifest, commit ordering); implement the pair together.
+- The read adapter is `src/adapters/**`: the whole edited file must reach 100.00% lines and functions.
+- UI fallback/announcement behavior follows the UI changed-lines policy (behavior-test coverage for changed logic; whole-file 100% not required).
+

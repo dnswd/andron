@@ -58,3 +58,7 @@ If migrating is deferred, implement wrapping inside `TextAreaState`:
 
 - Blocks/overlaps 11 and 12; one migration to `Editor` resolves all three.
 - No persistence change.
+
+## Post-baseline notes (2026-11-30)
+
+- UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.

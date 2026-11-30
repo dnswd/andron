@@ -128,3 +128,12 @@ Update `tests/core/engine.test.ts`:
 - Ticket 02 for cursor/message save ordering; ticket 03 for approval parsing; ticket 14 for writer usage; ticket 17 for report artifacts (no-op revisions produce no new version file); ticket 19 for consistent inline block conventions.
 - The pass cap is no longer an exceptional path: with always-revise, it is the expected terminator when the writer keeps changing the draft. Consider surfacing "consensus not reached; finalized at cap" more prominently in the UI/report.
 - Do not clear approvals on cosmetic/no-op revisions; that is what makes completion reachable without lowering the approval bar.
+
+## Post-baseline notes (2026-11-30)
+
+- Tickets `02`, `03`, and `15` are now resolved; rebase this work on the ordered round-snapshot emit, anchored protocol parsing, and early-quorum exit. Keep ticket 01's stale-approval semantics: an approval produced before a steer must not count.
+- The extended `pendingRevision` fields (`reviewerIndex`, `approved`) must be added to `PersistedSessionState` and to the strict `session-store` sanitizer/tests in the same change (snapshot-schema gate).
+- Transcript summary cards are UI changed-lines work (behavior-test coverage for changed logic; whole-file 100% not required).
+- Coordinate writer-call accounting with ticket 14, and no-op artifact behavior with ticket 17 (a no-op revision creates no version artifact).
+- UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+

@@ -1,0 +1,46 @@
+# Ticket Registry
+
+Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps its original analysis, acceptance criteria, and test plan; status and resolution metadata are additive.
+
+## Status legend
+
+- **Resolved** — implemented, committed, and independently verified; see the ticket's `## Resolution` section.
+- **Open** — not yet implemented.
+- **Open — clarified** — scoped/re-triaged but still unimplemented; see the ticket's `## Post-baseline notes` section.
+
+## Counts (2026-11-30)
+
+- **Total:** 27
+- **Resolved:** 5 — `01`, `02`, `03`, `06`, `15`
+- **Open:** 22 (including the 2 clarified below)
+- **Open — clarified:** 2 — `16`, `27`
+
+## Resolved commit index
+
+| Commit | Tickets |
+| --- | --- |
+| `225bb65` | 01, 03 |
+| `e875ff3` | 02 |
+| `bf7b213` | 06 |
+| `ed28313` | 06 (follow-up tests) |
+| `f381a20` | 15 |
+| `ac53ffa` | Ticket documentation (initial backlog commit) |
+
+## Coverage policy (approved 2026-11-30)
+
+- **`src/core/**` and `src/adapters/**`:** the whole edited file must be at **100.00% lines and functions**. Partial-file coverage is not sufficient.
+- **`src/ui/**`:** every UI behavior change must have deterministic **golden-file render tests** — exact rendered output compared against committed golden files stored under a documented directory (e.g. `tests/ui/golden/`) — plus behavior assertions for interaction logic. Changed logic lines must still be covered; whole-file 100% is not required. Document an explicit golden-update workflow (e.g. `UPDATE_GOLDENS=1`) and any volatile-data normalization (ANSI, theme, time), which must **not** normalize layout or wrapping.
+- **Composition-root wiring** (e.g. a one-line option in `src/index.ts`) is exempt from coverage, but must be reported and smoke-verified.
+- **Types:** no `any` and no new `as` in production code; prefer `satisfies`.
+- **Snapshot-schema gate:** any change to `PersistedSessionState` must update `src/adapters/session-store.ts` sanitize/validation and its tests **in the same change**. Ticket 06 made this a hard gate: `list()` must never return a state that can throw during engine restore.
+
+## Re-triage summary (2026-11-30)
+
+- **Ready now:** `07`, `09`.
+- **Editor migration workstream:** `10` + `11` + `12` (one Editor migration).
+- **UI policy:** `13` (scroll/transcript UX under the UI changed-lines policy).
+- **Ordering:** `14` before `16` (writer usage accounting must land first).
+- **Rebase:** `16` (rebase on the resolved 02/03/15 behavior).
+- **Artifacts workstream:** `17` + `27` together (write path then read contract).
+- **Tool runtime milestones:** `18` splits into `18`+`21` → `19`+`20` → `22`+`24` → `23`+`25` → `26`.
+- **Cleanup/fold:** `04`, `05`, `08` are cleanup or fold into adjacent work.
