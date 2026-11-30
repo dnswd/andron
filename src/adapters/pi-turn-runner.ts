@@ -70,6 +70,9 @@ export interface PiTurnRunnerOptions {
 /**
  * pi-ai adapter for {@link TurnRunner}: owns credentials, model resolution,
  * thinking clamping, streaming, usage normalization, and one transport retry.
+ *
+ * Each attempt calls `request.onAttemptStart` first so live consumers can clear
+ * streamed partial output; only the final attempt's text and thinking are returned.
  */
 export class PiTurnRunner implements TurnRunner {
 	#registry: ModelRegistry;
@@ -92,13 +95,13 @@ export class PiTurnRunner implements TurnRunner {
 		if (!model) {
 			return { status: "error", error: `Model ${request.provider}/${request.modelId} is unavailable` };
 		}
-		for (let attempt = 0; attempt < 2; attempt++) {
-			const result = await this.#attempt(request, model);
-			if (result.status !== "error" || attempt === 1 || request.signal.aborted) return result;
-			await delay(this.#retryDelayMs, request.signal);
-			if (request.signal.aborted) return { status: "aborted" };
-		}
-		return { status: "error", error: "Unknown failure" };
+		request.onAttemptStart?.(1);
+		const first = await this.#attempt(request, model);
+		if (first.status !== "error" || request.signal.aborted) return first;
+		await delay(this.#retryDelayMs, request.signal);
+		if (request.signal.aborted) return { status: "aborted" };
+		request.onAttemptStart?.(2);
+		return this.#attempt(request, model);
 	}
 
 	async #attempt(request: TurnRequest, model: Model): Promise<TurnResult> {

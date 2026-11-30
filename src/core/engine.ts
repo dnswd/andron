@@ -728,6 +728,11 @@ export class DiscussionEngine {
 				prompt: spec.prompt,
 				maxTokens: spec.maxTokens,
 				signal: controller.signal,
+				onAttemptStart: () => {
+					this.partial = "";
+					this.partialThinking = "";
+					if (runtime) runtime.status = "thinking";
+				},
 				onDelta: (delta) => {
 					this.partial += delta;
 					if (runtime) runtime.status = "speaking";

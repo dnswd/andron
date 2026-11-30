@@ -121,6 +121,27 @@ class ThrowingRunner implements TurnRunner {
 	}
 }
 
+class RetryingTurnRunner implements TurnRunner {
+	requests: TurnRequest[] = [];
+
+	async run(request: TurnRequest): Promise<TurnResult> {
+		this.requests.push(request);
+		request.onDelta("FAILED_PARTIAL");
+		request.onAttemptStart?.(2);
+		request.onDelta("SUCCESS");
+		return {
+			status: "ok",
+			text: "SUCCESS",
+			thinking: "",
+			usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+		};
+	}
+
+	effectiveThinking(_provider: string, _modelId: string, requested: ThinkingLevel): ThinkingLevel {
+		return requested;
+	}
+}
+
 function ok(text: string, thinking = ""): TurnResult {
 	return {
 		status: "ok",
@@ -859,6 +880,23 @@ describe("DiscussionEngine", () => {
 
 		expect(engine.phase).toBe("stopped");
 		expect(engine.messages.some((entry) => entry.content.includes("RUNNER_THROW"))).toBe(true);
+	});
+
+	test("an attempt boundary clears live partial text before retry deltas", async () => {
+		const runner = new RetryingTurnRunner();
+		const engine = new DiscussionEngine(config(), runner);
+		const partialAtDelta: string[] = [];
+		engine.subscribe((event) => {
+			if (event.type === "delta") partialAtDelta.push(engine.partial);
+			if (event.type === "message" && event.message.authorId === "ada") engine.stop();
+		});
+
+		await engine.start();
+
+		expect(runner.requests[0]?.participantId).toBe("ada");
+		expect(partialAtDelta).toEqual(["FAILED_PARTIAL", "SUCCESS"]);
+		expect(engine.messages.find((entry) => entry.authorId === "ada")?.content).toBe("SUCCESS");
+		expect(engine.partial).toBe("");
 	});
 
 	test("exposes elapsed time and aggregate usage", async () => {

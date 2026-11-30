@@ -10,6 +10,12 @@ export interface TurnRequest {
 	prompt: string;
 	maxTokens?: number;
 	signal: AbortSignal;
+	/**
+	 * Called before each transport attempt (1-based), including the first.
+	 * Retries invoke it again so consumers can clear live accumulators before
+	 * the next attempt streams; committed text still comes only from the final result.
+	 */
+	onAttemptStart?(attempt: number): void;
 	/** Streaming text delta; the adapter also returns the final text. */
 	onDelta(delta: string): void;
 	/** Streaming reasoning-summary delta; never part of another agent's prompt. */

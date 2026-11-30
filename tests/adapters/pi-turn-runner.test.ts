@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, vi } from "bun:test";
 import { Effort, type AssistantMessage, type AssistantMessageEvent, type Model, type Usage } from "@oh-my-pi/pi-ai";
 import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent";
 import { PiTurnRunner, type StreamFunction } from "../../src/adapters/pi-turn-runner.ts";
@@ -23,10 +23,10 @@ const model = {
 	maxTokens: 100,
 } as unknown as Model;
 
-function assistant(errorMessage?: string): AssistantMessage {
+function assistant(errorMessage?: string, text?: string): AssistantMessage {
 	return {
 		role: "assistant",
-		content: [],
+		content: text ? [{ type: "text", text }] : [],
 		api: "p",
 		provider: "p",
 		model: "m",
@@ -37,8 +37,8 @@ function assistant(errorMessage?: string): AssistantMessage {
 	} as unknown as AssistantMessage;
 }
 
-function done(): AssistantMessageEvent {
-	return { type: "done", reason: "stop", message: assistant() };
+function done(text?: string): AssistantMessageEvent {
+	return { type: "done", reason: "stop", message: assistant(undefined, text) };
 }
 
 function streamOf(events: AssistantMessageEvent[]): AsyncIterable<AssistantMessageEvent> {
@@ -149,7 +149,7 @@ describe("PiTurnRunner", () => {
 	test("retries a transport error once", async () => {
 		let calls = 0;
 		const runner = new PiTurnRunner(registry({ model }), {
-			retryDelayMs: 0,
+			retryDelayMs: 1,
 			stream: () => {
 				calls++;
 				if (calls === 1) {
@@ -169,6 +169,75 @@ describe("PiTurnRunner", () => {
 
 		expect(calls).toBe(2);
 		expect(result.status).toBe("ok");
+	});
+
+	test("signals each transport attempt before streaming on retry", async () => {
+		let calls = 0;
+		const attempts: number[] = [];
+		const deltas: string[] = [];
+		const runner = new PiTurnRunner(registry({ model }), {
+			retryDelayMs: 0,
+			stream: () => {
+				calls++;
+				if (calls === 1) {
+					return streamOf([
+						{ type: "text_delta", contentIndex: 0, delta: "ABC", partial: assistant() },
+						{ type: "error", reason: "error", error: assistant("429 rate limited") },
+					]);
+				}
+				return streamOf([{ type: "text_delta", contentIndex: 0, delta: "ABC", partial: assistant() }, done()]);
+			},
+		});
+
+		const result = await runner.run(
+			request({
+				onAttemptStart: (attempt) => attempts.push(attempt),
+				onDelta: (delta) => deltas.push(delta),
+			}),
+		);
+
+		expect(attempts).toEqual([1, 2]);
+		expect(deltas).toEqual(["ABC", "ABC"]);
+		expect(result.status).toBe("ok");
+		expect(result).toMatchObject({ text: "ABC" });
+	});
+
+	test("aborts during the retry delay without a second attempt", async () => {
+		vi.useFakeTimers();
+		try {
+			const controller = new AbortController();
+			const firstErrorSeen = Promise.withResolvers<void>();
+			let calls = 0;
+			const attempts: number[] = [];
+			const runner = new PiTurnRunner(registry({ model }), {
+				retryDelayMs: 1000,
+				stream: () => {
+					calls++;
+					return (async function* generate() {
+						yield { type: "error", reason: "error", error: assistant("429 rate limited") };
+						firstErrorSeen.resolve();
+					})();
+				},
+			});
+
+			const pending = runner.run(
+				request({
+					signal: controller.signal,
+					onAttemptStart: (attempt) => attempts.push(attempt),
+				}),
+			);
+			await firstErrorSeen.promise;
+			for (let tick = 0; tick < 100 && vi.getTimerCount() === 0; tick++) await Promise.resolve();
+			expect(vi.getTimerCount()).toBe(1);
+
+			controller.abort();
+
+			expect(await pending).toEqual({ status: "aborted" });
+			expect(calls).toBe(1);
+			expect(attempts).toEqual([1]);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	test("returns aborted when the signal is aborted", async () => {
@@ -206,6 +275,17 @@ describe("PiTurnRunner", () => {
 		});
 		const result = await runner.run(request());
 		expect(result).toMatchObject({ error: expect.stringContaining("No credentials") });
+	});
+
+	test("uses the final assistant text when no deltas streamed", async () => {
+		const runner = new PiTurnRunner(registry({ model }), {
+			retryDelayMs: 0,
+			stream: () => streamOf([done("FINAL")]),
+		});
+
+		const result = await runner.run(request());
+
+		expect(result).toMatchObject({ status: "ok", text: "FINAL" });
 	});
 
 	test("reports an empty response with the token-cap hint", async () => {
