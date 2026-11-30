@@ -15,9 +15,11 @@ import { TextOverlay, type ExternalEditor } from "../../src/ui/setup/text-overla
  * `tests/ui/golden/setup-editor/`.
  *
  * Normalization: strip ANSI escape sequences (SGR colors, cursor markers,
- * cursor moves), trailing spaces, and trailing empty viewport rows; then join
- * rows with newlines. Internal layout, wrapping, and leading indentation stay
- * exactly as rendered.
+ * cursor moves) and trailing spaces; every rendered row is serialized exactly,
+ * including trailing empty viewport rows. A single `<<<END>>>` line is appended
+ * after the last row as serialization framing (so the file does not end with a
+ * blank line); it is not part of the layout. Internal layout, wrapping, and
+ * leading indentation stay exactly as rendered.
  *
  * Regenerate only after the behavior assertions pass:
  *   UPDATE_GOLDENS=1 bun test tests/ui/setup-editor.test.ts
@@ -72,8 +74,7 @@ function stripAnsi(value: string): string {
 
 function plain(lines: readonly string[]): string {
 	const rows = lines.map((line) => stripAnsi(line).replace(/[ \t]+$/u, ""));
-	while (rows.at(-1) === "") rows.pop();
-	return rows.join("\n").concat("\n");
+	return [...rows, "<<<END>>>"].join("\n").concat("\n");
 }
 
 async function checkGolden(name: string, lines: readonly string[]): Promise<void> {
