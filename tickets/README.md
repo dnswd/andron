@@ -11,9 +11,9 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 ## Counts (2026-11-30)
 
 - **Total:** 27
-- **Resolved:** 12 — `01`, `02`, `03`, `06`, `07`, `09`, `10`, `11`, `12`, `13`, `14`, `15`
-- **Open:** 15 (including the 2 clarified below)
-- **Open — clarified:** 2 — `16`, `27`
+- **Resolved:** 13 — `01`, `02`, `03`, `06`, `07`, `09`, `10`, `11`, `12`, `13`, `14`, `15`, `16`
+- **Open:** 14 (including the 1 clarified below)
+- **Open — clarified:** 1 — `27`
 
 ## Resolved commit index
 
@@ -32,6 +32,8 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 | `fe48ad9` | 14 (export formatting) |
 | `8f9d34b` | 10, 11, 12 |
 | `2765cdd` | 10, 11, 12 (goldens) |
+| `ded0f83` | 16 |
+| `01a6542` | 16 (follow-up) |
 | `ac53ffa` | Ticket documentation (initial backlog commit) |
 | `2e10998` | Ticket testing policy and re-triage |
 | `7809f3a` | Ticket 27 cross-reference correction |
@@ -46,11 +48,10 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 
 ## Re-triage summary (2026-11-30)
 
-- **Ready now:** `16` (rebased on the resolved 14/02/03/15 behavior), then `17` + `27`.
+- **Ready now:** `17` + `27` (artifacts write path then read contract).
 - **Editor migration workstream:** resolved (`10` + `11` + `12`).
 - **UI policy:** `13` is resolved; remaining UI work follows the golden-file policy.
-- **Ordering:** `14` resolved (writer usage accounting landed), so `16` is unblocked.
-- **Rebase:** `16` (rebase on the resolved 14/02/03/15 behavior).
+- **Ordering:** `14` and `16` resolved; writer usage and reporting sequence landed.
 - **Artifacts workstream:** `17` + `27` together (write path then read contract).
 - **Tool runtime milestones:** `18` splits into `18`+`21` → `19`+`20` → `22`+`24` → `23`+`25` → `26`.
 - **Cleanup/fold:** `04`, `05`, `08` are cleanup or fold into adjacent work.

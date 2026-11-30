@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P2
 - **Type:** Protocol + UX
-- **Status:** Open — clarified 2026-11-30
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `ded0f83`, `01a6542`
 - **Area:** `src/core/engine.ts`, `src/core/prompts.ts`, `src/core/types.ts`, `src/ui/discussion/screen.ts`
 - **Source:** "reporting order should have MoM agent weaving through agent list"
 - **Found:** 2026-11-30
@@ -136,3 +137,14 @@ Update `tests/core/engine.test.ts`:
 - Transcript summary cards are UI changed-lines work (behavior-test coverage for changed logic; whole-file 100% not required).
 - Coordinate writer-call accounting with ticket 14, and no-op artifact behavior with ticket 17 (a no-op revision creates no version artifact).
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+
+## Resolution (2026-11-30)
+
+- The writer revises after every review; approvals use a verify-only prompt. A normalized no-op preserves approvals and creates no new version, while a changed draft bumps the version, clears approvals, and emits a notice.
+- Finish is deferred into the revision step (not performed inside `#stepReview`). An approval-triggered writer failure is non-fatal and surfaces a dim failure card; a rejection-triggered writer failure is fatal.
+- `pendingRevision` is extended with `approved` and `reviewerIndex`; the sanitizer supplies defaults for legacy snapshots and rejects malformed values.
+- Summary cards cover v1/changed/no-op/failed verification, with a hint pointing to the report pane; the reporting order line works at wide and compact widths, and the full report stays in the panes/log.
+- Tests and goldens added; engine/prompts/types/session-store/export at 100.00% lines and functions.
+- Accepted limitations: the crash window (extra pass with no duplicate version/report) and ANSI styling are not asserted.
+
+Verification: verifier PASS; `bun test` 230 pass / 0 fail; `bun run typecheck` clean; no `any`/new `as` in production changes.
