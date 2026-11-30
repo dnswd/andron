@@ -1,5 +1,6 @@
-import { describe, expect, mock, test } from "bun:test";
+import { afterAll, describe, expect, mock, test } from "bun:test";
 import type { Model } from "@oh-my-pi/pi-ai";
+import * as piCodingAgentModule from "@oh-my-pi/pi-coding-agent";
 import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent";
 import {
 	clampThinkingLevel,
@@ -8,6 +9,9 @@ import {
 	modelKey,
 	supportedThinkingLevels,
 } from "../../src/adapters/catalog.ts";
+
+// mock.module is process-global; snapshot the real exports before overriding them.
+const realPiCodingAgent = { ...piCodingAgentModule };
 
 function model(efforts?: string[]): Model {
 	return {
@@ -111,5 +115,12 @@ describe("thinking capability catalog", () => {
 		expect(FakeRegistry.instance?.auth).toBe("AUTH");
 		expect(FakeRegistry.instance?.refreshCalls).toBe(1);
 		expect(FakeRegistry.instance?.backgroundCalls).toBe(1);
+	});
+
+	afterAll(() => {
+		// The @oh-my-pi/pi-coding-agent mock is process-global and mock.restore() does
+		// not reset module overrides, so re-register the real exports captured above.
+		mock.module("@oh-my-pi/pi-coding-agent", () => realPiCodingAgent);
+		mock.restore();
 	});
 });
