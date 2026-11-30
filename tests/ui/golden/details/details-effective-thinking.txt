@@ -1,0 +1,25 @@
+
+
+
+
+
+      ┌─ ADA ────────────────────────────────────────────────────────────────────────────────┐
+      │ model     fixture/model-clamped                                                      │
+      │ thinking  medium                                                                     │
+      │ status    speaking                                                                   │
+      │ quorum    yes                                                                        │
+      │ report    approved                                                                   │
+      │                                                                                      │
+      │ turns     3                                                                          │
+      │ tokens    2.0k                                                                       │
+      │ cost      $0.01                                                                      │
+      │                                                                                      │
+      │ esc back · t log                                                                     │
+      └──────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+<<<END>>>

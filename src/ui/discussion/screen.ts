@@ -815,7 +815,7 @@ export class DiscussionScreen implements Component {
 		const runtime = engine.runtime.get(participant.id);
 		const lines: string[] = [];
 		lines.push(`${theme.fg("muted", "model")}     ${participant.provider}/${participant.modelId}`);
-		lines.push(`${theme.fg("muted", "thinking")}  ${participant.thinking}`);
+		lines.push(`${theme.fg("muted", "thinking")}  ${engine.effectiveThinking(participant)}`);
 		lines.push(`${theme.fg("muted", "status")}    ${runtime?.status ?? "idle"}`);
 		lines.push(`${theme.fg("muted", "quorum")}    ${runtime?.quorum === true ? "yes" : runtime?.quorum === false ? "no" : "—"}`);
 		lines.push(`${theme.fg("muted", "report")}    ${engine.approved.has(participant.id) ? "approved" : "not approved"}`);
