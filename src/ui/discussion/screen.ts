@@ -6,6 +6,7 @@ import {
 	getMarkdownTheme,
 	Markdown,
 	matchesKey,
+	routeSgrMouseInput,
 	ScrollView,
 	theme,
 	truncateToWidth,
@@ -58,6 +59,18 @@ function slugify(value: string): string {
 		.replace(/^-+|-+$/g, "")
 		.slice(0, 40);
 	return slug || "session";
+}
+
+/** Rows moved by one vertical wheel notch. */
+export const WHEEL_SCROLL_LINES = 3;
+
+/**
+ * Apply one wheel notch to a scroll view. Transcript callers restore tail-follow
+ * once the viewport is back at the bottom; overlays keep their own anchoring.
+ */
+export function scrollViewByWheel(view: ScrollView, wheel: -1 | 1, followTail: boolean): void {
+	view.setScrollOffset(view.getScrollOffset() + wheel * WHEEL_SCROLL_LINES);
+	if (followTail) view.setFollowTail(view.getScrollOffset() >= view.getMaxScrollOffset());
 }
 
 export class DiscussionScreen implements Component {
@@ -128,6 +141,7 @@ export class DiscussionScreen implements Component {
 	}
 
 	handleInput(data: string): void {
+		if (this.#handleMouseInput(data)) return;
 		if (this.#overlay) {
 			this.#handleOverlayInput(data);
 			return;
@@ -216,6 +230,24 @@ export class DiscussionScreen implements Component {
 		}
 		this.#editor.handleInput(data);
 		this.#ui.requestRender();
+	}
+
+	/**
+	 * Scroll the focused surface with wheel reports. Every parsed SGR report is
+	 * consumed, including presses/releases, so no escape sequence can reach the
+	 * editor buffer.
+	 */
+	#handleMouseInput(data: string): boolean {
+		return routeSgrMouseInput(data, (event) => {
+			if (event.wheel === null) return true;
+			if (this.#overlay) {
+				scrollViewByWheel(this.#overlayScroll, event.wheel, false);
+			} else {
+				scrollViewByWheel(this.#scroll, event.wheel, true);
+			}
+			this.#ui.requestRender();
+			return true;
+		});
 	}
 
 	#handleOverlayInput(data: string): void {

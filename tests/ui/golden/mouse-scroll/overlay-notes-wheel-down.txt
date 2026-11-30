@@ -1,0 +1,23 @@
+◈ ANDRON PRIVATE MINUTES · 1 ROUND(S)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+    dual-write window, and a fenced rollback path.
+  - Round 3: the group converged on a staged cutover with a measured lag gate, an idempotent
+    dual-write window, and a fenced rollback path.
+  - Round 4: the group converged on a staged cutover with a measured lag gate, an idempotent
+    dual-write window, and a fenced rollback path.
+  - Round 5: the group converged on a staged cutover with a measured lag gate, an idempotent
+    dual-write window, and a fenced rollback path.
+  - Round 6: the group converged on a staged cutover with a measured lag gate, an idempotent
+    dual-write window, and a fenced rollback path.
+  - Round 7: the group converged on a staged cutover with a measured lag gate, an idempotent
+    dual-write window, and a fenced rollback path.
+  - Round 8: the group converged on a staged cutover with a measured lag gate, an idempotent
+    dual-write window, and a fenced rollback path.
+  - Round 9: the group converged on a staged cutover with a measured lag gate, an idempotent
+    dual-write window, and a fenced rollback path.
+  - Round 10: the group converged on a staged cutover with a measured lag gate, an idempotent
+    dual-write window, and a fenced rollback path.
+  - Round 11: the group converged on a staged cutover with a measured lag gate, an idempotent
+    dual-write window, and a fenced rollback path.
+  - Round 12: the group converged on a staged cutover with a measured lag gate, an idempotent
+↑↓/pg scroll · esc back

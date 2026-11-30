@@ -92,6 +92,7 @@ Keys:
 | --- | --- |
 | `tab` / `esc` | Toggle roster focus (roster: `↑↓`/`j k`, `enter` details, `n`/`r` panes) |
 | `pgup` / `pgdn` | Scroll the transcript; `shift+↑` / `shift+↓` scroll 5 rows |
+| Wheel | Scroll the transcript (or the open notes/report/agent-log pane); wheel-up stops tail-follow, scrolling back to the bottom resumes it |
 | `home` / `end` (roster focused) | Jump transcript to top / tail |
 | `ctrl+n` | Private Minutes pane |
 | `ctrl+t` | Per-speaker agent log (reasoning + full output, including MoM history) |
@@ -100,6 +101,8 @@ Keys:
 | `ctrl+s` | Export the session to `./andron-<topic>-<timestamp>.md` |
 | `ctrl+q` | Stop/quit confirmation |
 | `ctrl+c` | Stop and quit immediately |
+
+Mouse capture is enabled so the wheel can scroll during a streaming turn. That claims the terminal's pointer events; hold **Shift while dragging** to select and copy text with the terminal's native selection.
 
 ### Steering
 
@@ -147,6 +150,8 @@ Participant failure handling: each turn retries once; a failed participant absta
 bun test        # core + adapter specs
 bun run check   # tests + typecheck
 ```
+
+UI golden renders live under `tests/ui/golden/`. Refresh them with `UPDATE_GOLDENS=1 bun test tests/ui/mouse-scroll.test.ts` only after the behavior assertions pass; a normal run fails on any mismatch and prints the diff.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for layering rules, seams, and the change recipes.
 

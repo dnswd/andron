@@ -38,7 +38,8 @@ async function main(): Promise<void> {
 		width: "100%",
 		maxHeight: "100%",
 		margin: 0,
-		mouseTracking: false,
+		// Wheel scrolling needs mouse reports; shift+drag still selects text natively.
+		mouseTracking: true,
 	});
 	ui.setFocus(app);
 	ui.start();

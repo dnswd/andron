@@ -1,0 +1,24 @@
+◈ ANDRON · ⠋ discussion · round 2 · quorum 2/2 · report v1     1:02:03 · 3.3k tok · $0.02 · ↑ 9 rows
+  Design a zero-downtime multi-region migration plan
+── PARTICIPANTS ────────────────│
+2/2 quorum · 3.3k tok           │Bob · discussion · 14:02 · Q
+▸⠋ Ada  Q                       │ We can rehearse the whole cutover in staging with
+    model-1 · low · 2.0k tok    │ production-shaped data and an injected provider outage. That
+ ◉ Bob  Q                       │ turns the unknown into a checklist instead of an argument on the
+    model-2 · low · 1.3k tok    │ day of the migration.
+                                │
+── MINUTES ─────────────────────│Ada · discussion · 14:02 · Q
+● Minutes                       │ Logical replication is the first seam: publish the tables that
+    fixture/model-mom · report …│ survive the cutover, then let each region replay from a regional
+                                │ slot. We should rehearse the failover twice and measure
+tab roster · ctrl+n notes · ctr…│ replication lag before we promise anything to the customer.
+                                │
+                                │Bob · discussion · 14:02 · Q
+                                │ A dual-write window sounds safer than it is without idempotency
+                                │ keys. I would rather freeze one write path, verify the lag, and
+                                │ only then flip reads and retire the old writer in a second step.
+                                │
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+╰─ ▏                                          Steer the discussion…  enter sends · ctrl+j newline ─╯
+
+tab roster · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r report · ctrl+s export · ctrl+…
