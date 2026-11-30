@@ -7,6 +7,13 @@ import { DiscussionEngine } from "../core/engine.ts";
 import type { Catalog, ModelOption } from "../adapters/catalog.ts";
 import type { SessionStore } from "../adapters/session-store.ts";
 import {
+	createSessionPersistence,
+	deleteSessionArtifacts,
+	syncSessionArtifacts,
+	type SessionPersistence,
+} from "../adapters/session-persistence.ts";
+import type { SessionArtifacts } from "../adapters/session-artifacts.ts";
+import {
 	DEFAULT_SETTINGS,
 	type ParticipantConfig,
 	type PersistedSessionState,
@@ -59,6 +66,7 @@ export interface AppStores {
 	config: ConfigStore;
 	sessions: SessionStore;
 	prompts: PromptLibrary;
+	artifacts: SessionArtifacts;
 }
 
 export class App implements Component {
@@ -66,6 +74,8 @@ export class App implements Component {
 	#catalog: Catalog;
 	#runner: PiTurnRunner;
 	#stores: AppStores;
+	#persistence: SessionPersistence;
+	#artifactWarning = "";
 	#config: SessionConfig;
 	#sessions: PersistedSessionState[];
 	#screen: Component & { dispose?(): void };
@@ -82,6 +92,10 @@ export class App implements Component {
 		this.#ui = ui;
 		this.#catalog = catalog;
 		this.#stores = stores;
+		this.#persistence = createSessionPersistence(stores.sessions, stores.artifacts, (error) => {
+			this.#artifactWarning = error ?? "";
+			this.#ui.requestRender();
+		});
 		this.#runner = new PiTurnRunner(catalog.registry);
 		this.#config = configFromStored(stored, catalog);
 		this.#sessions = sessions.slice();
@@ -116,7 +130,7 @@ export class App implements Component {
 
 	#makeSessions(): Component {
 		return new SessionsScreen(this.#ui, process.cwd(), this.#sessions, {
-			onOpen: (state) => this.#openSession(state),
+			onOpen: (state) => void this.#openSession(state),
 			onNew: () => {
 				this.#setupError = "";
 				this.#showSetup();
@@ -142,7 +156,7 @@ export class App implements Component {
 	}
 
 	#removeSession(state: PersistedSessionState): void {
-		this.#stores.sessions.delete(state);
+		deleteSessionArtifacts(this.#stores.sessions, this.#stores.artifacts, state);
 		this.#sessions = this.#sessions.filter((entry) => entry.id !== state.id);
 		this.#replaceScreen(this.#sessions.length > 0 ? this.#makeSessions() : this.#makeSetup());
 	}
@@ -175,19 +189,29 @@ export class App implements Component {
 		this.#attach(engine, () => engine.start(), sessionConfig);
 	}
 
-	#openSession(state: PersistedSessionState): void {
+	async #openSession(state: PersistedSessionState): Promise<void> {
 		this.#config = state.config;
+		this.#artifactWarning = (await syncSessionArtifacts(this.#stores.artifacts, state)) ?? "";
 		const engine = new DiscussionEngine(this.#config, this.#runner, state);
 		const active = state.phase === "discussion" || state.phase === "reporting";
 		this.#attach(engine, active ? () => engine.resume() : () => Promise.resolve(), state.config);
 	}
 
 	#attach(engine: DiscussionEngine, run: () => Promise<void>, sessionConfig: SessionConfig): void {
-		engine.onStateChange = () => this.#stores.sessions.save(engine.snapshot());
-		const screen = new DiscussionScreen(this.#ui, engine, sessionConfig, {
-			onReturnToSetup: () => this.#showSessions(),
-			onQuit: () => this.#finish(),
-		});
+		engine.onStateChange = () => {
+			void this.#persistence.record(engine.snapshot());
+		};
+		const artifactDir = this.#stores.artifacts.dirFor(engine.snapshot());
+		const screen = new DiscussionScreen(
+			this.#ui,
+			engine,
+			sessionConfig,
+			{
+				onReturnToSetup: () => this.#showSessions(),
+				onQuit: () => this.#finish(),
+			},
+			{ dir: artifactDir, warning: () => this.#artifactWarning || null },
+		);
 		this.#replaceScreen(screen);
 		void run().catch((error) => {
 			this.#setupError = error instanceof Error ? error.message : String(error);
@@ -201,6 +225,12 @@ export class App implements Component {
 	#finish(): void {
 		this.#screen.dispose?.();
 		this.#done.resolve();
+	}
+
+	async flush(): Promise<void> {
+		await this.#persistence.flush();
+		await this.#stores.artifacts.flush();
+		await this.#stores.sessions.flush();
 	}
 
 	render(width: number): readonly string[] {

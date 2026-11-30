@@ -181,7 +181,10 @@ function makeFixture(): Fixture {
 	return fixture;
 }
 
-function makeReportingFixture(): Fixture {
+function makeReportingFixture(
+	artifactsDir = "/tmp/andron-artifacts/session-a",
+	warning?: () => string | null,
+): Fixture {
 	const fake = new FakeTui();
 	const engine = new DiscussionEngine(makeConfig(), runner);
 	engine.phase = "reporting";
@@ -232,10 +235,16 @@ function makeReportingFixture(): Fixture {
 	});
 	engine.momUsage = { input: 300, output: 200, total: 500, cost: 0.0042, turns: 2 };
 	engine.current = { participantId: "bob", kind: "review" };
-	const screen = new DiscussionScreen(fake as unknown as TUI, engine, makeConfig(), {
-		onReturnToSetup: () => {},
-		onQuit: () => {},
-	});
+	const screen = new DiscussionScreen(
+		fake as unknown as TUI,
+		engine,
+		makeConfig(),
+		{
+			onReturnToSetup: () => {},
+			onQuit: () => {},
+		},
+		{ dir: artifactsDir, ...(warning ? { warning } : {}) },
+	);
 	const fixture = { screen, engine, fake };
 	fixtures.push(fixture);
 	return fixture;
@@ -259,6 +268,7 @@ const CLICK = "\x1b[<0;10;10M";
 const PAGE_UP = "\x1b[5~";
 const PAGE_DOWN = "\x1b[6~";
 const CTRL_N = "\x0e";
+const CTRL_R = "\x12";
 
 beforeAll(() => {
 	process.env.TZ = "UTC";
@@ -453,6 +463,23 @@ describe("reporting display", () => {
 		const { screen } = makeReportingFixture();
 		const rendered = screen.render(80);
 		await checkGolden("reporting-compact", rendered, REPORTING_GOLDEN_DIR);
+	});
+
+	test("report overlay shows the artifact directory", async () => {
+		const { screen } = makeReportingFixture("/tmp/andron-artifacts/session-42");
+		screen.handleInput(CTRL_R);
+		const rendered = screen.render(WIDTH);
+		const text = plain(rendered);
+		expect(text).toContain("REPORT v1");
+		expect(text).toContain("artifacts: /tmp/andron-artifacts/session-42");
+		await checkGolden("report-overlay-artifacts", rendered, REPORTING_GOLDEN_DIR);
+	});
+
+	test("report overlay shows an artifact warning", () => {
+		const { screen } = makeReportingFixture("/tmp/andron-artifacts/session-42", () => "disk full\nretry");
+		screen.handleInput(CTRL_R);
+		const text = plain(screen.render(WIDTH));
+		expect(text).toContain("artifact warning: disk full retry");
 	});
 });
 

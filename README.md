@@ -130,6 +130,21 @@ On startup, if the current folder has saved sessions, a session browser lists th
 
 State is written durably after every committed change: messages, notes, report versions, quorum votes, approvals, and the exact step cursor. Writes are serialized, fsynced, and atomically renamed, so a crash or power loss leaves either the previous consistent step or the new one — never a torn file. The pre-folder single-session file is migrated into the current folder once.
 
+### Writer artifacts
+
+The Minutes writer's committed output is also materialized under `$ANDRON_HOME/sessions/<folder-slug>-<hash>/<session-id>/` (same folder/root as the JSON snapshot):
+
+```text
+manifest.json
+notes/round-01.md
+report/v1.md
+report/v2-after-<reviewer>.md
+final.md            # completed sessions only
+orphaned/           # files the snapshot no longer contains
+```
+
+The session snapshot is authoritative. Every save is durable before artifacts are written, and a missing/corrupt/mismatched artifact is re-materialized from the snapshot on open or read. Reads resolve through the validated manifest (never filename scanning or mtime), verify size/SHA-256 and non-empty content, and return typed errors instead of stale, empty, or cross-session text. Orphan files are quarantined rather than exposed. No-op revisions from the write-after-every-review protocol create no report version and no new artifact. Deleting a session removes its JSON snapshot and artifact directory; the report pane shows the artifact path for the open session. `ctrl+s` remains the portable single-file Markdown export.
+
 Returning to the session list from a run (`ctrl+q` → `r`) preserves the session; a cleanly stopped or completed session is still listed and viewable.
 
 ## Protocol

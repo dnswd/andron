@@ -32,7 +32,7 @@ export interface SessionStore {
 	migrateLegacy(cwd: string): Promise<void>;
 }
 
-function projectKey(cwd: string): string {
+export function projectKey(cwd: string): string {
 	const slug =
 		basename(cwd)
 			.toLowerCase()

@@ -1,0 +1,23 @@
+◈ ANDRON REPORT v1
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Zero-downtime migration
+
+  1. Publish the schema and backfill before any writer changes.
+  2. Rehearse the cutover twice, then freeze one write path.
+  3. Verify lag, flip reads, and retire the old writer.
+  4. Keep a fence token so the retired primary cannot accept writes.
+
+
+
+
+
+
+
+
+
+
+
+
+
+artifacts: /tmp/andron-artifacts/session-42
+↑↓/pg scroll · esc back

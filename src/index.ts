@@ -5,6 +5,7 @@ import { createConfigStore } from "./adapters/config-store.ts";
 import { andronDir } from "./home.ts";
 import { loadCatalog } from "./adapters/catalog.ts";
 import { createSessionStore } from "./adapters/session-store.ts";
+import { createSessionArtifacts } from "./adapters/session-artifacts.ts";
 import { App } from "./ui/app.ts";
 
 async function main(): Promise<void> {
@@ -15,6 +16,7 @@ async function main(): Promise<void> {
 		config: createConfigStore(home),
 		sessions: createSessionStore(home),
 		prompts: createPromptLibrary(home),
+		artifacts: createSessionArtifacts(home),
 	};
 	await stores.sessions.migrateLegacy(cwd);
 	const [catalog, stored, sessions] = await Promise.all([
@@ -46,7 +48,7 @@ async function main(): Promise<void> {
 	try {
 		await app.run();
 	} finally {
-		await stores.sessions.flush();
+		await app.flush();
 		overlay.hide();
 		ui.stop();
 	}

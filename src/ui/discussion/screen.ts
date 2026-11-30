@@ -38,6 +38,11 @@ export interface DiscussionCallbacks {
 	onQuit(): void;
 }
 
+export interface DiscussionArtifacts {
+	dir: string;
+	warning?: () => string | null;
+}
+
 type Overlay = "notes" | "report" | "details" | "confirm" | "thoughts" | null;
 
 const PHASE_LABEL: Record<string, string> = {
@@ -78,6 +83,7 @@ export class DiscussionScreen implements Component {
 	#engine: DiscussionEngine;
 	#config: SessionConfig;
 	#callbacks: DiscussionCallbacks;
+	#artifacts: DiscussionArtifacts | undefined;
 	#editor: Editor;
 	#scroll: ScrollView;
 	#overlayScroll: ScrollView;
@@ -96,11 +102,18 @@ export class DiscussionScreen implements Component {
 	#ticker: NodeJS.Timeout | undefined = undefined;
 	#flashTimer: NodeJS.Timeout | undefined = undefined;
 
-	constructor(ui: TUI, engine: DiscussionEngine, config: SessionConfig, callbacks: DiscussionCallbacks) {
+	constructor(
+		ui: TUI,
+		engine: DiscussionEngine,
+		config: SessionConfig,
+		callbacks: DiscussionCallbacks,
+		artifacts?: DiscussionArtifacts,
+	) {
 		this.#ui = ui;
 		this.#engine = engine;
 		this.#config = config;
 		this.#callbacks = callbacks;
+		this.#artifacts = artifacts;
 		this.#editor = new Editor(getEditorTheme());
 		this.#editor.focused = true;
 		this.#editor.placeholder = () =>
@@ -726,14 +739,26 @@ export class DiscussionScreen implements Component {
 			this.#overlayCache = { key, lines: rendered };
 			this.#overlayScroll.setLines(rendered);
 		}
-		const bodyHeight = Math.max(3, rows - 4);
+		const artifactWarning = isReport ? this.#artifacts?.warning?.() : undefined;
+		const artifactExtra = isReport && this.#artifacts ? 1 + (artifactWarning ? 1 : 0) : 0;
+		const bodyHeight = Math.max(3, rows - 4 - artifactExtra);
 		this.#overlayScroll.setHeight(bodyHeight);
 		const body = this.#overlayScroll.render(width);
 		const hints = hintLine(theme, [["↑↓/pg", "scroll"], ["esc", "back"]], width);
+		const artifactLines: string[] = [];
+		if (isReport && this.#artifacts) {
+			artifactLines.push(theme.fg("dim", truncateToWidth(`artifacts: ${this.#artifacts.dir}`, width)));
+			if (artifactWarning) {
+				artifactLines.push(
+					theme.fg("warning", truncateToWidth(`artifact warning: ${artifactWarning.replace(/\s+/g, " ").trim()}`, width)),
+				);
+			}
+		}
 		return [
 			truncateToWidth(`${theme.fg("accent", theme.bold("◈ ANDRON"))} ${theme.fg("muted", title)}`, width),
 			theme.fg("borderMuted", "─".repeat(width)),
 			...body.map((line) => truncateToWidth(line, width)),
+			...artifactLines,
 			hints,
 		].slice(0, rows);
 	}
