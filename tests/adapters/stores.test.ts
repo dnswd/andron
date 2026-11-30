@@ -729,6 +729,35 @@ describe("session store", () => {
 		expect(old?.reportHistory[0]).not.toHaveProperty("toolCalls");
 	});
 
+	test("fresh engines keep injected identity and separate folder paths", async () => {
+		const home = await tempHome();
+		const store = createSessionStore(home);
+		const idleRunner: TurnRunner = {
+			run: () => Promise.resolve({ status: "aborted" }),
+			effectiveThinking: (_provider, _model, requested) => requested,
+		};
+		const base = session().config;
+		const first = new DiscussionEngine(base, idleRunner, undefined, {
+			sessionId: "fresh-one",
+			cwd: "/tmp/project-a",
+		});
+		const second = new DiscussionEngine(base, idleRunner, undefined, {
+			sessionId: "fresh-two",
+			cwd: "/tmp/project-b",
+		});
+		first.phase = "stopped";
+		second.phase = "stopped";
+
+		store.save(first.snapshot());
+		store.save(second.snapshot());
+		await store.flush();
+
+		expect(first.snapshot()).toMatchObject({ id: "fresh-one", cwd: "/tmp/project-a" });
+		expect(second.snapshot()).toMatchObject({ id: "fresh-two", cwd: "/tmp/project-b" });
+		expect((await store.list("/tmp/project-a")).map((entry) => entry.id)).toEqual(["fresh-one"]);
+		expect((await store.list("/tmp/project-b")).map((entry) => entry.id)).toEqual(["fresh-two"]);
+	});
+
 	test("ignores snapshots that cannot be serialized", async () => {
 		const store = createSessionStore(await tempHome());
 		const cyclic = session({ id: "cyclic" });

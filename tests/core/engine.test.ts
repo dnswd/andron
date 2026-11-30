@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DiscussionEngine } from "../../src/core/engine.ts";
+import { DiscussionEngine, type EngineEnvironment } from "../../src/core/engine.ts";
 import type { TurnRequest, TurnResult, TurnRunner } from "../../src/core/turn-runner.ts";
 import type { ToolCallRecord, ToolSpec } from "../../src/core/tools.ts";
 import {
@@ -23,6 +23,17 @@ function config(overrides: Partial<SessionConfig> = {}): SessionConfig {
 		settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3 },
 		...overrides,
 	};
+}
+
+const TEST_ENVIRONMENT: EngineEnvironment = { sessionId: "test-session", cwd: "/tmp/andron-engine" };
+
+function createEngine(
+	sessionConfig: SessionConfig,
+	runner: TurnRunner,
+	state?: PersistedSessionState,
+	environment?: EngineEnvironment,
+): DiscussionEngine {
+	return new DiscussionEngine(sessionConfig, runner, state, environment ?? TEST_ENVIRONMENT);
 }
 
 class ScriptedRunner implements TurnRunner {
@@ -287,7 +298,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT_ONE"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 
 		await engine.start();
 
@@ -336,7 +347,7 @@ describe("DiscussionEngine", () => {
 			ok("bob answer\n<QUORUM>FALSE</QUORUM>", "BOB_SECRET"),
 			ok("cy answer with no vote"),
 		]);
-		const engine = new DiscussionEngine(config({ participants: [ada, bob, cy] }), runner);
+		const engine = createEngine(config({ participants: [ada, bob, cy] }), runner);
 		engine.subscribe((event) => {
 			if (event.type === "message" && event.message.authorId === "cy") engine.stop();
 		});
@@ -348,7 +359,7 @@ describe("DiscussionEngine", () => {
 			.map((entry) => entry.quorum);
 		expect(discussionVotes).toEqual([true, false, undefined]);
 		const snapshot = JSON.parse(JSON.stringify(engine.snapshot())) as PersistedSessionState;
-		const restored = new DiscussionEngine(config({ participants: [ada, bob, cy] }), new ScriptedRunner([]), snapshot);
+		const restored = createEngine(config({ participants: [ada, bob, cy] }), new ScriptedRunner([]), snapshot);
 		expect(
 			restored.messages
 				.filter((entry) => entry.role === "agent" && entry.kind === "discussion")
@@ -384,7 +395,7 @@ describe("DiscussionEngine", () => {
 			],
 			[tool],
 		);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ participants: [{ ...ada, tools: ["read"] }, bob] }),
 			runner,
 		);
@@ -405,7 +416,7 @@ describe("DiscussionEngine", () => {
 	test("tracks live tool calls without snapshot saves", async () => {
 		const holder: { engine?: DiscussionEngine } = {};
 		const runner = new LiveToolRunner(() => holder.engine);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ participants: [{ ...ada, tools: ["read"] }, bob] }),
 			runner,
 		);
@@ -446,7 +457,7 @@ describe("DiscussionEngine", () => {
 
 	test("clears live tool state when the turn is aborted", async () => {
 		const runner = new AbortDuringToolRunner();
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ participants: [{ ...ada, tools: ["read"] }, bob] }),
 			runner,
 		);
@@ -502,7 +513,7 @@ describe("DiscussionEngine", () => {
 			],
 			[tool],
 		);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ participants: [{ ...ada, tools: ["read"] }, { ...bob, tools: ["read"] }] }),
 			runner,
 		);
@@ -570,7 +581,7 @@ describe("DiscussionEngine", () => {
 				toolCalls: [bobEdit],
 			},
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		engine.subscribe((event) => {
 			if (event.type === "message" && event.message.authorId === "bob") engine.stop();
 		});
@@ -584,7 +595,7 @@ describe("DiscussionEngine", () => {
 		]);
 		const snapshot = engine.snapshot();
 		expect(snapshot.fileMutations).toEqual(engine.fileMutations);
-		const restored = new DiscussionEngine(config(), new ScriptedRunner([]), snapshot);
+		const restored = createEngine(config(), new ScriptedRunner([]), snapshot);
 		expect(restored.fileMutations).toEqual(engine.fileMutations);
 	});
 
@@ -610,7 +621,7 @@ describe("DiscussionEngine", () => {
 			],
 			[],
 		);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		engine.subscribe((event) => {
 			if (event.type === "message" && event.message.authorId === "ada") engine.stop();
 		});
@@ -648,7 +659,7 @@ describe("DiscussionEngine", () => {
 				toolCalls: [record],
 			},
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		engine.subscribe((event) => {
 			if (event.type === "message" && event.message.authorId === "ada") engine.stop();
 		});
@@ -721,7 +732,7 @@ describe("DiscussionEngine", () => {
 			],
 			[readTool],
 		);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read", "ghost"] } }),
 			runner,
 		);
@@ -747,7 +758,7 @@ describe("DiscussionEngine", () => {
 		expect(engine.messages.find((entry) => entry.authorId === "bob")?.toolCalls).toBeUndefined();
 
 		const snapshot = engine.snapshot();
-		const restored = new DiscussionEngine(config(), new ScriptedRunner([]), snapshot);
+		const restored = createEngine(config(), new ScriptedRunner([]), snapshot);
 		expect(restored.notesHistory[0]?.toolCalls).toEqual([noteCall]);
 		expect(restored.reportHistory[0]?.toolCalls).toEqual([reportCall]);
 		expect(restored.reportHistory[1]?.toolCalls).toEqual([revisionCall]);
@@ -770,7 +781,7 @@ describe("DiscussionEngine", () => {
 				},
 			],
 		);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read"] } }),
 			runner,
 		);
@@ -799,7 +810,7 @@ describe("DiscussionEngine", () => {
 			],
 			[],
 		);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read"] } }),
 			runner,
 		);
@@ -837,7 +848,7 @@ describe("DiscussionEngine", () => {
 					},
 				],
 			);
-			const engine = new DiscussionEngine(config(overrides), runner);
+			const engine = createEngine(config(overrides), runner);
 			engine.subscribe((event) => {
 				if (event.type === "report") engine.stop();
 			});
@@ -865,7 +876,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT_V2"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 
 		await engine.start();
 
@@ -902,7 +913,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT_V2"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		const notices: string[] = [];
 		engine.subscribe((event) => {
 			if (event.type === "notice") notices.push(event.text);
@@ -932,7 +943,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			{ status: "error", error: "VERIFY_DOWN" },
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		const warnings: string[] = [];
 		engine.subscribe((event) => {
 			if (event.type === "notice" && event.level === "warning") warnings.push(event.text);
@@ -961,7 +972,7 @@ describe("DiscussionEngine", () => {
 			ok("fix it"),
 			{ status: "error", error: "REVISE_DOWN" },
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 
 		await engine.start();
 
@@ -975,7 +986,7 @@ describe("DiscussionEngine", () => {
 		const snapshot: PersistedSessionState = {
 			version: 1,
 			id: "mid-revision",
-			cwd: process.cwd(),
+			cwd: "/tmp/mid-revision-cwd",
 			savedAt: Date.now(),
 			config: config(),
 			phase: "reporting",
@@ -1014,7 +1025,7 @@ describe("DiscussionEngine", () => {
 			endedAt: null,
 		};
 		const runner = new ScriptedRunner([ok("REPORT")]);
-		const engine = new DiscussionEngine(config(), runner, snapshot);
+		const engine = createEngine(config(), runner, snapshot);
 
 		await engine.resume();
 
@@ -1037,7 +1048,7 @@ describe("DiscussionEngine", () => {
 			ok("fix it again"),
 			ok("LINE1\nLINE3"),
 		]);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 1 } }),
 			runner,
 		);
@@ -1067,7 +1078,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("LINE1\r\nLINE2"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 
 		await engine.start();
 
@@ -1088,7 +1099,7 @@ describe("DiscussionEngine", () => {
 			ok("fix it"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 1 } }),
 			runner,
 		);
@@ -1115,7 +1126,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT_V2"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 
 		await engine.start();
 
@@ -1156,7 +1167,7 @@ describe("DiscussionEngine", () => {
 			],
 			{ 0: gate.promise },
 		);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "queue" } }),
 			runner,
 		);
@@ -1190,7 +1201,7 @@ describe("DiscussionEngine", () => {
 			],
 			{ 0: gate.promise },
 		);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "queue" } }),
 			runner,
 		);
@@ -1233,7 +1244,7 @@ describe("DiscussionEngine", () => {
 			],
 			{ 4: gate.promise },
 		);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "queue" } }),
 			runner,
 		);
@@ -1280,7 +1291,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "interrupt" } }),
 			runner,
 		);
@@ -1307,7 +1318,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 2 } }),
 			runner,
 		);
@@ -1331,7 +1342,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		const roundSnapshots: PersistedSessionState[] = [];
 		engine.subscribe((event) => {
 			if (event.type === "round") roundSnapshots.push(engine.snapshot());
@@ -1358,7 +1369,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		const roundSnapshots: PersistedSessionState[] = [];
 		engine.subscribe((event) => {
 			if (event.type === "round") roundSnapshots.push(engine.snapshot());
@@ -1377,7 +1388,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const resumed = new DiscussionEngine(config(), resumeRunner, saved);
+		const resumed = createEngine(config(), resumeRunner, saved);
 		await resumed.resume();
 
 		expect(resumeRunner.requests[0]?.kind).toBe("notes");
@@ -1397,7 +1408,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 2 } }),
 			runner,
 		);
@@ -1436,7 +1447,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(config({ participants: [ada, bob, cy] }), runner);
+		const engine = createEngine(config({ participants: [ada, bob, cy] }), runner);
 		const notices: string[] = [];
 		const phases: string[] = [];
 		engine.subscribe((event) => {
@@ -1478,7 +1489,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({
 				participants: [ada, bob, cy],
 				settings: { ...DEFAULT_SETTINGS, maxRounds: 2, maxReportPasses: 3 },
@@ -1525,7 +1536,7 @@ describe("DiscussionEngine", () => {
 			],
 			{ 3: gate.promise },
 		);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({
 				participants: [ada, bob, cy],
 				settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "queue" },
@@ -1569,7 +1580,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(config({ participants: [ada, bob, cy] }), runner);
+		const engine = createEngine(config({ participants: [ada, bob, cy] }), runner);
 		const roundSnapshots: PersistedSessionState[] = [];
 		engine.subscribe((event) => {
 			if (event.type === "round") roundSnapshots.push(engine.snapshot());
@@ -1595,7 +1606,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const resumed = new DiscussionEngine(config({ participants: [ada, bob, cy] }), resumeRunner, saved);
+		const resumed = createEngine(config({ participants: [ada, bob, cy] }), resumeRunner, saved);
 		await resumed.resume();
 
 		expect(resumeRunner.requests[0]?.kind).toBe("notes");
@@ -1607,7 +1618,7 @@ describe("DiscussionEngine", () => {
 	test("three consecutive participant failures stop the session", async () => {
 		const error = { status: "error" as const, error: "BOOM" };
 		const runner = new ScriptedRunner([error, error, error]);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({
 				participants: [ada, bob, cy],
 				settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 2 },
@@ -1636,7 +1647,7 @@ describe("DiscussionEngine", () => {
 			error,
 			error,
 		]);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 3 } }),
 			runner,
 		);
@@ -1661,7 +1672,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 
 		await engine.start();
 
@@ -1678,7 +1689,7 @@ describe("DiscussionEngine", () => {
 			ok("NOTES"),
 			{ status: "error", error: "WRITER_DOWN" },
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 
 		await engine.start();
 
@@ -1698,7 +1709,7 @@ describe("DiscussionEngine", () => {
 			ok("fix it again"),
 			ok("REPORT_V3"),
 		]);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 1 } }),
 			runner,
 		);
@@ -1716,7 +1727,7 @@ describe("DiscussionEngine", () => {
 
 	test("stop aborts the in-flight turn and ends as stopped", async () => {
 		const runner = new AbortAwareRunner([]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		const done = engine.start();
 		await runner.waitForFirstRequest();
 
@@ -1739,10 +1750,10 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		await engine.start();
 
-		const restored = new DiscussionEngine(
+		const restored = createEngine(
 			config(),
 			new ScriptedRunner([]),
 			JSON.parse(JSON.stringify(engine.snapshot())) as PersistedSessionState,
@@ -1775,7 +1786,7 @@ describe("DiscussionEngine", () => {
 			],
 			{ 0: gate.promise },
 		);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		const events: string[] = [];
 		const unsubscribe = engine.subscribe((event) => events.push(event.type));
 		const done = engine.start();
@@ -1802,7 +1813,7 @@ describe("DiscussionEngine", () => {
 			error,
 			error,
 		]);
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3 } }),
 			runner,
 		);
@@ -1815,7 +1826,7 @@ describe("DiscussionEngine", () => {
 	});
 
 	test("a thrown runner error becomes a visible turn failure", async () => {
-		const engine = new DiscussionEngine(
+		const engine = createEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 1 } }),
 			new ThrowingRunner(),
 		);
@@ -1828,7 +1839,7 @@ describe("DiscussionEngine", () => {
 
 	test("an attempt boundary clears live partial text before retry deltas", async () => {
 		const runner = new RetryingTurnRunner();
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		const partialAtDelta: string[] = [];
 		engine.subscribe((event) => {
 			if (event.type === "delta") partialAtDelta.push(engine.partial);
@@ -1854,7 +1865,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("REPORT"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		await engine.start();
 
 		expect(engine.totalUsage).toEqual({ input: 80, output: 40, total: 120, cost: 0.008, turns: 8 });
@@ -1864,12 +1875,29 @@ describe("DiscussionEngine", () => {
 		expect(engine.elapsedMs).toBeGreaterThanOrEqual(0);
 	});
 
+	test("fresh engines snapshot injected identity and require it", () => {
+		const first = createEngine(config(), new ScriptedRunner([]), undefined, {
+			sessionId: "fresh-one",
+			cwd: "/tmp/fresh-one",
+		});
+		const second = createEngine(config(), new ScriptedRunner([]), undefined, {
+			sessionId: "fresh-two",
+			cwd: "/tmp/fresh-two",
+		});
+
+		expect(first.snapshot()).toMatchObject({ id: "fresh-one", cwd: "/tmp/fresh-one" });
+		expect(second.snapshot()).toMatchObject({ id: "fresh-two", cwd: "/tmp/fresh-two" });
+		expect(() => new DiscussionEngine(config(), new ScriptedRunner([]))).toThrow(
+			"requires explicit sessionId and cwd",
+		);
+	});
+
 	test("rejects invalid start configurations and empty resumes", async () => {
 		const runner = new ScriptedRunner([]);
-		expect(() => new DiscussionEngine(config({ topic: " " }), runner).start()).toThrow("topic is empty");
-		expect(() => new DiscussionEngine(config({ participants: [ada] }), runner).start()).toThrow("two participants");
-		expect(() => new DiscussionEngine(config({ mom: null }), runner).start()).toThrow("Minutes writer");
-		expect(() => new DiscussionEngine(config(), runner).resume()).toThrow("nothing to resume");
+		expect(() => createEngine(config({ topic: " " }), runner).start()).toThrow("topic is empty");
+		expect(() => createEngine(config({ participants: [ada] }), runner).start()).toThrow("two participants");
+		expect(() => createEngine(config({ mom: null }), runner).start()).toThrow("Minutes writer");
+		expect(() => createEngine(config(), runner).resume()).toThrow("nothing to resume");
 	});
 
 	test("steering after completion is ignored", async () => {
@@ -1881,7 +1909,7 @@ describe("DiscussionEngine", () => {
 			ok("<APPROVED>"),
 			ok("<APPROVED>"),
 		]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 		await engine.start();
 		const count = engine.messages.length;
 
@@ -1892,7 +1920,7 @@ describe("DiscussionEngine", () => {
 
 	test("effectiveThinking preserves off and delegates model clamps", () => {
 		const runner = new ScriptedRunner([]);
-		const engine = new DiscussionEngine(config(), runner);
+		const engine = createEngine(config(), runner);
 
 		expect(engine.effectiveThinking({ ...ada, thinking: "off" })).toBe("off");
 		expect(runner.thinkingRequests).toEqual([]);
@@ -1904,7 +1932,7 @@ describe("DiscussionEngine", () => {
 		const snapshot: PersistedSessionState = {
 			version: 1,
 			id: "session-1",
-			cwd: process.cwd(),
+			cwd: "/tmp/state-cwd",
 			savedAt: Date.now(),
 			config: config(),
 			phase: "reporting",
@@ -1936,7 +1964,11 @@ describe("DiscussionEngine", () => {
 			endedAt: null,
 		};
 		const runner = new ScriptedRunner([ok("<APPROVED>"), ok("REPORT")]);
-		const engine = new DiscussionEngine(config(), runner, snapshot);
+		const engine = createEngine(config(), runner, snapshot, {
+			sessionId: "injected-id",
+			cwd: "/tmp/injected-cwd",
+		});
+		expect(engine.snapshot()).toMatchObject({ id: "session-1", cwd: "/tmp/state-cwd" });
 
 		await engine.resume();
 

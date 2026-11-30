@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { renderTopicWithAttachments } from "./mentions.ts";
 import type { TurnRunner } from "./turn-runner.ts";
 import { MAX_FILE_MUTATIONS, type FileMutation, type ToolCallRecord, type ToolSpec } from "./tools.ts";
@@ -103,6 +102,12 @@ function lineDiffStats(previous: string, next: string): { added: number; removed
 	return { added: nextLines.length - common, removed: previousLines.length - common };
 }
 
+/** Host-owned identity for a fresh session; restored snapshots override it. */
+export interface EngineEnvironment {
+	sessionId: string;
+	cwd: string;
+}
+
 export class DiscussionEngine {
 	readonly config: SessionConfig;
 	readonly sessionId: string;
@@ -150,10 +155,22 @@ export class DiscussionEngine {
 	/** Bumped by every accepted steer; in-flight turns compare it to drop pre-steer consensus effects. */
 	#steerEpoch = 0;
 
-	constructor(config: SessionConfig, turnRunner: TurnRunner, state?: PersistedSessionState) {
+	constructor(
+		config: SessionConfig,
+		turnRunner: TurnRunner,
+		state?: PersistedSessionState,
+		environment?: EngineEnvironment,
+	) {
 		this.config = config;
-		this.sessionId = state?.id ?? randomUUID();
-		this.cwd = state?.cwd ?? process.cwd();
+		if (state) {
+			this.sessionId = state.id;
+			this.cwd = state.cwd;
+		} else if (environment) {
+			this.sessionId = environment.sessionId;
+			this.cwd = environment.cwd;
+		} else {
+			throw new Error("DiscussionEngine requires explicit sessionId and cwd for a fresh session");
+		}
 		this.#turnRunner = turnRunner;
 		for (const participant of config.participants) {
 			this.runtime.set(participant.id, {

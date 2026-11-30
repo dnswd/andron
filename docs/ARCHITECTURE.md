@@ -11,7 +11,7 @@ src/index.ts                  composition root: home dir, stores, catalog, runne
         └── ui/ ──────────── core/   pure discussion state machine + prompts + seams
 ```
 
-**Dependency rule:** `core` imports only `core`. `adapters` import `core` and implement its seams. `ui` may import both. Nothing imports `ui`, and `core` imports no `node:*`, `@oh-my-pi/*`, or adapter modules.
+**Dependency rule:** `core` imports only `core`. `adapters` import `core` and implement its seams. `ui` may import both. Nothing imports `ui`, and `core` imports no `node:*`, `@oh-my-pi/*`, or adapter modules and reads no `process` globals. Host-owned session identity (`sessionId`, `cwd`) is supplied by the composition root or restored from a snapshot; fresh engine construction without it fails.
 
 ## Modules
 

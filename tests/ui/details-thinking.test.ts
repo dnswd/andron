@@ -61,7 +61,10 @@ function makeConfig(): SessionConfig {
 }
 
 function makeEngine(config: SessionConfig): DiscussionEngine {
-	const engine = new DiscussionEngine(config, runner);
+	const engine = new DiscussionEngine(config, runner, undefined, {
+		sessionId: "ui-details",
+		cwd: "/tmp/andron-ui-details",
+	});
 	engine.phase = "discussion";
 	engine.round = 1;
 	engine.startedAt = T0;

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Component, TUI } from "@oh-my-pi/pi-tui";
 import type { PromptLibrary } from "../adapters/prompt-library.ts";
 import { PiTurnRunner } from "../adapters/pi-turn-runner.ts";
@@ -238,7 +239,10 @@ export class App implements Component {
 			return;
 		}
 		await this.#resetTools();
-		const engine = new DiscussionEngine(sessionConfig, this.#runner);
+		const engine = new DiscussionEngine(sessionConfig, this.#runner, undefined, {
+			sessionId: randomUUID(),
+			cwd: process.cwd(),
+		});
 		this.#setupError = "";
 		this.#attach(engine, () => engine.start(), sessionConfig);
 	}

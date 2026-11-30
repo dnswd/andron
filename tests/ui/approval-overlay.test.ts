@@ -79,7 +79,10 @@ const fixtures: Fixture[] = [];
 function makeFixture(): Fixture {
 	const tui = new FakeTui();
 	const broker = new ApprovalBroker();
-	const engine = new DiscussionEngine(config(), runner);
+	const engine = new DiscussionEngine(config(), runner, undefined, {
+		sessionId: "ui-approval",
+		cwd: "/tmp/andron-ui-approval",
+	});
 	engine.phase = "discussion";
 	let quits = 0;
 	const screen = new DiscussionScreen(

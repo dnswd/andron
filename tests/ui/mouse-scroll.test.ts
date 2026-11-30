@@ -111,7 +111,10 @@ const REPORT = [
 ].join("\n");
 
 function makeEngine(): DiscussionEngine {
-	const engine = new DiscussionEngine(makeConfig(), runner);
+	const engine = new DiscussionEngine(makeConfig(), runner, undefined, {
+		sessionId: "ui-mouse-scroll",
+		cwd: "/tmp/andron-ui-mouse-scroll",
+	});
 	engine.phase = "discussion";
 	engine.round = 2;
 	engine.startedAt = T0;
@@ -186,7 +189,10 @@ function makeReportingFixture(
 	warning?: () => string | null,
 ): Fixture {
 	const fake = new FakeTui();
-	const engine = new DiscussionEngine(makeConfig(), runner);
+	const engine = new DiscussionEngine(makeConfig(), runner, undefined, {
+		sessionId: "ui-mouse-reporting",
+		cwd: "/tmp/andron-ui-mouse-reporting",
+	});
 	engine.phase = "reporting";
 	engine.round = 2;
 	engine.startedAt = T0;

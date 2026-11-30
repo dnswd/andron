@@ -108,7 +108,10 @@ interface Fixture {
 const fixtures: Fixture[] = [];
 
 function makeFixture(widthRows = ROWS): Fixture {
-	const engine = new DiscussionEngine(config(), runner);
+	const engine = new DiscussionEngine(config(), runner, undefined, {
+		sessionId: "ui-file-history",
+		cwd: "/tmp/andron-ui-file-history",
+	});
 	engine.phase = "stopped";
 	engine.round = 2;
 	engine.startedAt = T0;

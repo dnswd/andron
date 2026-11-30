@@ -80,7 +80,10 @@ function message(overrides: Partial<TranscriptMessage> & Pick<TranscriptMessage,
 }
 
 function makeEngine(): DiscussionEngine {
-	const engine = new DiscussionEngine(config(), runner);
+	const engine = new DiscussionEngine(config(), runner, undefined, {
+		sessionId: "ui-tool-visibility",
+		cwd: "/tmp/andron-ui-tool-visibility",
+	});
 	engine.phase = "discussion";
 	engine.round = 2;
 	engine.startedAt = T0;
@@ -279,7 +282,10 @@ describe("tool visibility", () => {
 			topic,
 			mom: base.mom ? { ...base.mom, tools: ["read"] } : null,
 		};
-		const engine = new DiscussionEngine(sessionConfig, runner);
+		const engine = new DiscussionEngine(sessionConfig, runner, undefined, {
+			sessionId: "ui-writer-export",
+			cwd: "/tmp/andron-ui-writer-export",
+		});
 		engine.phase = "stopped";
 		engine.round = 2;
 		engine.startedAt = T0;
