@@ -330,6 +330,32 @@ describe("DiscussionEngine", () => {
 		expect(runner.requests.at(-1)?.kind).toBe("revision");
 	});
 
+	test("attaches parsed votes to discussion messages and snapshots them", async () => {
+		const runner = new ScriptedRunner([
+			ok("ada answer\n<QUORUM>TRUE</QUORUM>", "ADA_SECRET"),
+			ok("bob answer\n<QUORUM>FALSE</QUORUM>", "BOB_SECRET"),
+			ok("cy answer with no vote"),
+		]);
+		const engine = new DiscussionEngine(config({ participants: [ada, bob, cy] }), runner);
+		engine.subscribe((event) => {
+			if (event.type === "message" && event.message.authorId === "cy") engine.stop();
+		});
+
+		await engine.start();
+
+		const discussionVotes = engine.messages
+			.filter((entry) => entry.role === "agent" && entry.kind === "discussion")
+			.map((entry) => entry.quorum);
+		expect(discussionVotes).toEqual([true, false, undefined]);
+		const snapshot = JSON.parse(JSON.stringify(engine.snapshot())) as PersistedSessionState;
+		const restored = new DiscussionEngine(config({ participants: [ada, bob, cy] }), new ScriptedRunner([]), snapshot);
+		expect(
+			restored.messages
+				.filter((entry) => entry.role === "agent" && entry.kind === "discussion")
+				.map((entry) => entry.quorum),
+		).toEqual([true, false, undefined]);
+	});
+
 	test("passes per-participant tools and attaches tool records", async () => {
 		const tool: ToolSpec = {
 			name: "read",

@@ -468,6 +468,7 @@ export class DiscussionEngine {
 		const steered = epoch !== this.#steerEpoch;
 		const failed = outcome.status === "error";
 		let text = "";
+		let vote: boolean | undefined;
 		if (failed) {
 			runtime.status = "error";
 			runtime.error = outcome.error;
@@ -476,6 +477,7 @@ export class DiscussionEngine {
 		} else {
 			const parsed = parseQuorum(outcome.text);
 			text = parsed.text;
+			vote = parsed.vote ?? undefined;
 			runtime.status = "idle";
 			runtime.error = undefined;
 			runtime.quorum = steered ? null : parsed.vote;
@@ -508,6 +510,7 @@ export class DiscussionEngine {
 				kind: "discussion",
 				content: text,
 				thinking: outcome.thinking || undefined,
+				quorum: vote,
 				toolCalls: outcome.toolCalls,
 			});
 			this.#emit({ type: "participant", participantId: participant.id });
