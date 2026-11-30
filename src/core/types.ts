@@ -149,6 +149,8 @@ export interface PersistedSessionState {
 	pendingRevision: ReportFeedback | null;
 	pendingReportDraft: boolean;
 	quorumReached: boolean;
+	/** Cumulative usage for the Minutes writer (notes, report drafts, revisions). */
+	momUsage: UsageTotals;
 	runtime: Record<
 		string,
 		{

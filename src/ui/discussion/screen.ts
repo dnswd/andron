@@ -386,6 +386,7 @@ export class DiscussionScreen implements Component {
 			notes: engine.notes,
 			report: engine.report,
 			runtime: engine.runtime,
+			momUsage: engine.momUsage,
 		});
 		const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 		const path = join(process.cwd(), `andron-${slugify(this.#config.topic)}-${stamp}.md`);
@@ -475,7 +476,11 @@ export class DiscussionScreen implements Component {
 			const name = theme.fg(colorFor(index), participant.name);
 			const meta = theme.fg("dim", participant.modelId);
 			const badge = runtime?.approved ? theme.fg("success", " approved") : runtime?.quorum ? theme.fg("success", " Q") : "";
-			const line = `${active ? theme.fg("accent", glyph) : theme.fg("muted", glyph)} ${name} ${meta}${badge}`;
+			const usage = theme.fg(
+				"dim",
+				` · ${humanTokens(runtime?.usage.total ?? 0)} tok · ${humanCost(runtime?.usage.cost ?? 0)}`,
+			);
+			const line = `${active ? theme.fg("accent", glyph) : theme.fg("muted", glyph)} ${name} ${meta}${badge}${usage}`;
 			out.push(active ? theme.bgFill("selectedBg", padRight(truncateToWidth(line, width), width)) : truncateToWidth(line, width));
 			if (out.length >= 4) break;
 		}
@@ -508,13 +513,17 @@ export class DiscussionScreen implements Component {
 			const badge = this.#consensusBadge(participant.id, runtime);
 			const first = fitLeft(`${marker}${glyph} ${name}${badge}`, width);
 			const meta = theme.fg("dim", `    ${participant.modelId} · ${this.#engine.effectiveThinking(participant)}`);
-			const usage = runtime && runtime.usage.turns > 0 ? theme.fg("dim", ` · ${humanTokens(runtime.usage.total)} tok`) : "";
-			const second = fitLeft(`${meta}${usage}`, width);
+			const second = fitLeft(meta, width);
+			const usage = theme.fg(
+				"dim",
+				`    ${humanTokens(runtime?.usage.total ?? 0)} tok · ${humanCost(runtime?.usage.cost ?? 0)}`,
+			);
 			if (active) {
 				lines.push(theme.bgFill("selectedBg", padRight(first, width)));
 				lines.push(theme.bgFill("selectedBg", padRight(second, width)));
+				lines.push(theme.bgFill("selectedBg", padRight(usage, width)));
 			} else {
-				lines.push(first, second);
+				lines.push(first, second, usage);
 			}
 		}
 		lines.push("");
@@ -531,6 +540,12 @@ export class DiscussionScreen implements Component {
 			const first = `${active ? theme.fg("accent", glyph) : theme.fg("muted", glyph)} ${theme.fg("success", mom.name)}`;
 			lines.push(fitLeft(first, width));
 			lines.push(fitLeft(theme.fg("dim", `    ${mom.provider}/${mom.modelId} · ${meta}`), width));
+			lines.push(
+				fitLeft(
+					theme.fg("dim", `    ${humanTokens(engine.momUsage.total)} tok · ${humanCost(engine.momUsage.cost)}`),
+					width,
+				),
+			);
 		} else {
 			lines.push(theme.fg("dim", "    not assigned"));
 		}

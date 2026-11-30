@@ -235,6 +235,8 @@ describe("DiscussionEngine", () => {
 			"review",
 			"review",
 		]);
+		expect(engine.momUsage).toEqual({ input: 30, output: 15, total: 45, cost: 0.003, turns: 3 });
+		expect(engine.totalUsage).toEqual({ input: 80, output: 40, total: 120, cost: 0.008, turns: 8 });
 	});
 
 	test("treats a reviewer correction containing the literal approval token as a revision request", async () => {
@@ -760,6 +762,7 @@ describe("DiscussionEngine", () => {
 		expect(engine.phase).toBe("completed");
 		expect(engine.notes).toBe("");
 		expect(engine.report).toBe("REPORT");
+		expect(engine.momUsage).toEqual({ input: 10, output: 5, total: 15, cost: 0.001, turns: 1 });
 	});
 
 	test("report draft failure stops the session with a visible message", async () => {
@@ -842,6 +845,9 @@ describe("DiscussionEngine", () => {
 		expect([...snapshot.approved].sort()).toEqual(["ada", "bob"]);
 		expect(snapshot.runtime.ada?.usage.turns).toBe(2);
 		expect(snapshot.runtime.ada?.usage.total).toBe(30);
+		expect(snapshot.momUsage).toEqual({ input: 20, output: 10, total: 30, cost: 0.002, turns: 2 });
+		expect(restored.momUsage).toEqual(snapshot.momUsage);
+		expect(restored.totalUsage).toEqual({ input: 60, output: 30, total: 90, cost: 0.006, turns: 6 });
 	});
 
 	test("unsubscribe detaches a listener while the session keeps running", async () => {
@@ -937,7 +943,8 @@ describe("DiscussionEngine", () => {
 		const engine = new DiscussionEngine(config(), runner);
 		await engine.start();
 
-		expect(engine.totalUsage).toEqual({ input: 40, output: 20, total: 60, cost: 0.004, turns: 4 });
+		expect(engine.totalUsage).toEqual({ input: 60, output: 30, total: 90, cost: 0.006, turns: 6 });
+		expect(engine.momUsage).toEqual({ input: 20, output: 10, total: 30, cost: 0.002, turns: 2 });
 		expect(engine.startedAt).toBeGreaterThan(0);
 		expect(engine.endedAt).toBeGreaterThanOrEqual(engine.startedAt);
 		expect(engine.elapsedMs).toBeGreaterThanOrEqual(0);
@@ -1005,6 +1012,7 @@ describe("DiscussionEngine", () => {
 			pendingRevision: null,
 			pendingReportDraft: false,
 			quorumReached: true,
+			momUsage: { input: 7, output: 3, total: 10, cost: 0.0005, turns: 1 },
 			runtime: {
 				ada: { quorum: true, approved: true, usage: emptyUsage() },
 				bob: { quorum: true, approved: false, usage: emptyUsage() },
@@ -1021,5 +1029,6 @@ describe("DiscussionEngine", () => {
 		expect(runner.requests).toHaveLength(1);
 		expect(runner.requests[0]?.participantId).toBe("bob");
 		expect(runner.requests[0]?.kind).toBe("review");
+		expect(engine.momUsage).toEqual({ input: 7, output: 3, total: 10, cost: 0.0005, turns: 1 });
 	});
 });

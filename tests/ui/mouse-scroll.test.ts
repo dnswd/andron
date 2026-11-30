@@ -139,6 +139,7 @@ function makeEngine(): DiscussionEngine {
 		approved: false,
 		usage: { input: 900, output: 400, total: 1300, cost: 0.0071, turns: 2 },
 	});
+	engine.momUsage = { input: 300, output: 200, total: 500, cost: 0.0042, turns: 2 };
 	engine.current = { participantId: "ada", kind: "discussion" };
 	engine.partial = "The rehearsal should include a provider outage so the fence path is exercised under load.";
 	return engine;
@@ -238,6 +239,33 @@ describe("scrollViewByWheel", () => {
 });
 
 describe("DiscussionScreen mouse scrolling", () => {
+	test("roster and minutes show per-agent costs", () => {
+		const { screen } = makeFixture();
+		const wide = plain(screen.render(96));
+		expect(wide).toContain("$0.01");
+		expect(wide).toContain("$0.0071");
+		expect(wide).toContain("$0.0042");
+		expect(wide).toContain("500 tok");
+
+		const compact = plain(screen.render(80));
+		expect(compact).toContain("$0.01");
+		expect(compact).toContain("$0.0071");
+	});
+
+	test("participant rows show zero usage before any turn", () => {
+		const { screen, engine } = makeFixture();
+		for (const id of ["ada", "bob"]) {
+			const runtime = engine.runtime.get(id);
+			if (runtime) runtime.usage = { input: 0, output: 0, total: 0, cost: 0, turns: 0 };
+		}
+		const wide = plain(screen.render(96));
+		expect(wide).toContain("0 tok · —");
+		expect(wide).toContain("$0.0042");
+
+		const compact = plain(screen.render(80));
+		expect(compact).toContain("0 tok · —");
+	});
+
 	test("wheel-up detaches the transcript and a streaming delta cannot yank it", () => {
 		const { screen, engine } = makeFixture();
 		const atTail = plain(screen.render(WIDTH));
@@ -364,6 +392,15 @@ describe("golden screens", () => {
 		expect(plain(rendered).split("\n")[0]).not.toContain("↑");
 		expect(plain(rendered)).toContain(TAG);
 		await checkGolden("transcript-wheel-down-tail", rendered);
+	});
+
+	test("roster costs at minimum wide width", async () => {
+		const { screen } = makeFixture();
+		const rendered = screen.render(96);
+		const text = plain(rendered);
+		expect(text).toContain("$0.01");
+		expect(text).toContain("$0.0042");
+		await checkGolden("roster-costs-96", rendered);
 	});
 
 	test("overlay notes pane after wheel-down", async () => {

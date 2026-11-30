@@ -69,4 +69,28 @@ describe("session export", () => {
 		});
 		expect(markdown).toContain("[quorum, approved]");
 	});
+
+	test("includes zero usage when no turns are recorded", () => {
+		const markdown = buildSessionMarkdown(input);
+		expect(markdown).toContain("usage: 0 turns · 0 tokens · $0.0000");
+	});
+
+	test("includes participant and writer usage", () => {
+		const markdown = buildSessionMarkdown({
+			...input,
+			runtime: new Map([
+				[
+					"ada",
+					{
+						quorum: true,
+						approved: true,
+						usage: { input: 1200, output: 800, total: 2000, cost: 0.0123, turns: 3 },
+					},
+				],
+			]),
+			momUsage: { input: 100, output: 50, total: 150, cost: 0.0012, turns: 2 },
+		});
+		expect(markdown).toContain("usage: 3 turns · 2000 tokens · $0.0123");
+		expect(markdown).toContain("usage: 2 turns · 150 tokens · $0.0012");
+	});
 });

@@ -1,4 +1,10 @@
-import { MESSAGE_KIND_LABELS, type Phase, type SessionConfig, type TranscriptMessage } from "./types.ts";
+import {
+	MESSAGE_KIND_LABELS,
+	type Phase,
+	type SessionConfig,
+	type TranscriptMessage,
+	type UsageTotals,
+} from "./types.ts";
 
 export interface SessionExport {
 	config: SessionConfig;
@@ -9,7 +15,15 @@ export interface SessionExport {
 	messages: readonly TranscriptMessage[];
 	notes: string;
 	report: string;
-	runtime?: ReadonlyMap<string, { quorum: boolean | null; approved: boolean }>;
+	runtime?: ReadonlyMap<string, { quorum: boolean | null; approved: boolean; usage?: UsageTotals }>;
+	momUsage?: UsageTotals;
+}
+
+function usageSuffix(usage: UsageTotals | undefined): string {
+	const turns = usage?.turns ?? 0;
+	const total = usage?.total ?? 0;
+	const cost = usage?.cost ?? 0;
+	return ` — usage: ${turns} turns · ${total} tokens · $${cost.toFixed(4)}`;
 }
 
 function duration(ms: number): string {
@@ -37,12 +51,12 @@ export function buildSessionMarkdown(input: SessionExport): string {
 		if (runtime?.quorum) flags.push("quorum");
 		if (runtime?.approved) flags.push("approved");
 		lines.push(
-			`- ${participant.name} — ${participant.provider}/${participant.modelId} (thinking: ${participant.thinking})${flags.length ? ` [${flags.join(", ")}]` : ""}`,
+			`- ${participant.name} — ${participant.provider}/${participant.modelId} (thinking: ${participant.thinking})${flags.length ? ` [${flags.join(", ")}]` : ""}${usageSuffix(runtime?.usage)}`,
 		);
 	}
 	if (input.config.mom) {
 		lines.push(
-			`- ${input.config.mom.name} — ${input.config.mom.provider}/${input.config.mom.modelId} (Minutes writer)`,
+			`- ${input.config.mom.name} — ${input.config.mom.provider}/${input.config.mom.modelId} (Minutes writer)${usageSuffix(input.momUsage)}`,
 		);
 	}
 	lines.push("", "## Transcript");

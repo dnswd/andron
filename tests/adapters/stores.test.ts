@@ -45,6 +45,7 @@ function session(overrides: Partial<PersistedSessionState> = {}): PersistedSessi
 		pendingRevision: null,
 		pendingReportDraft: false,
 		quorumReached: false,
+		momUsage: emptyUsage(),
 		runtime: { ada: { quorum: null, approved: false, usage: emptyUsage() } },
 		startedAt: 1,
 		endedAt: null,
@@ -200,6 +201,10 @@ const REJECTION_SCENES: RejectionScene[] = [
 	{ name: "non-string report", damage: (raw) => { raw.report = 1; } },
 	{ name: "non-boolean pendingReportDraft", damage: (raw) => { raw.pendingReportDraft = "yes"; } },
 	{ name: "non-boolean quorumReached", damage: (raw) => { raw.quorumReached = 0; } },
+	{
+		name: "malformed mom usage",
+		damage: (raw) => { raw.momUsage = { input: 1, output: 1, total: 2, cost: 0 }; },
+	},
 	{ name: "non-object pending revision", damage: (raw) => { raw.pendingRevision = "x"; } },
 	{
 		name: "pending revision without reviewer",
@@ -296,6 +301,22 @@ describe("session store", () => {
 		const listed = await store.list("/tmp/project-a");
 		expect(listed).toHaveLength(2);
 		expect(listed.every((entry) => entry.id.length > 0)).toBe(true);
+	});
+
+	test("defaults missing momUsage to zero for legacy snapshots", async () => {
+		const home = await tempHome();
+		const store = createSessionStore(home);
+		store.save(session({ id: "anchor" }));
+		await store.flush();
+		const folder = await sessionFolder(home);
+		const raw: Record<string, unknown> = { ...session({ id: "legacy" }) };
+		delete raw.momUsage;
+		await writeFile(join(folder, "legacy-mom.json"), JSON.stringify(raw));
+
+		const listed = await store.list("/tmp/project-a");
+
+		const restored = listed.find((entry) => entry.id === "legacy");
+		expect(restored?.momUsage).toEqual(emptyUsage());
 	});
 
 	test("migrates the legacy single-session file", async () => {
@@ -401,6 +422,7 @@ describe("session store", () => {
 			pendingRevision: { reviewerId: "bob", reviewerName: "Bob", feedback: "tighten" },
 			pendingReportDraft: true,
 			quorumReached: true,
+			momUsage: { input: 10, output: 5, total: 15, cost: 0.001, turns: 2 },
 			runtime: {
 				ada: { quorum: true, approved: true, usage: { input: 1, output: 2, total: 3, cost: 0.5, turns: 4 }, error: "warn" },
 				bob: { quorum: null, approved: false, usage: emptyUsage() },
@@ -430,6 +452,7 @@ describe("session store", () => {
 		expect([...engine.approved]).toEqual(["ada"]);
 		expect(engine.runtime.get("ada")?.usage.total).toBe(3);
 		expect(engine.runtime.get("ada")?.error).toBe("warn");
+		expect(engine.momUsage).toEqual({ input: 10, output: 5, total: 15, cost: 0.001, turns: 2 });
 		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
 	});
 

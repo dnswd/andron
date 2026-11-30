@@ -25,6 +25,7 @@ import {
 	type ThinkingLevel,
 	type TranscriptMessage,
 	type TurnKind,
+	type UsageTotals,
 } from "./types.ts";
 
 export type EngineEvent =
@@ -88,6 +89,8 @@ export class DiscussionEngine {
 	partialThinking = "";
 	startedAt = 0;
 	endedAt: number | null = null;
+	/** Cumulative usage for the Minutes writer across notes, reports, and revisions. */
+	momUsage: UsageTotals = emptyUsage();
 	/** Invoked after every durable state change (never per token). */
 	onStateChange: (() => void) | undefined;
 
@@ -123,6 +126,7 @@ export class DiscussionEngine {
 			});
 		}
 		if (!state) return;
+		this.momUsage = { ...state.momUsage };
 		this.phase = state.phase;
 		this.round = state.round;
 		this.messages = state.messages.map((message) => ({ ...message }));
@@ -205,6 +209,7 @@ export class DiscussionEngine {
 			pendingRevision: this.#pendingRevision,
 			pendingReportDraft: this.#pendingReportDraft,
 			quorumReached: this.#quorumReached,
+			momUsage: { ...this.momUsage },
 			runtime,
 			startedAt: this.startedAt,
 			endedAt: this.endedAt,
@@ -290,6 +295,11 @@ export class DiscussionEngine {
 			totals.cost += runtime.usage.cost;
 			totals.turns += runtime.usage.turns;
 		}
+		totals.input += this.momUsage.input;
+		totals.output += this.momUsage.output;
+		totals.total += this.momUsage.total;
+		totals.cost += this.momUsage.cost;
+		totals.turns += this.momUsage.turns;
 		return totals;
 	}
 
@@ -425,7 +435,7 @@ export class DiscussionEngine {
 			runtime.error = undefined;
 			runtime.quorum = steered ? null : parsed.vote;
 			this.#consecutiveErrors = 0;
-			this.#accumulate(runtime, outcome.usage);
+			this.#accumulate(runtime.usage, outcome.usage);
 		}
 		this.#currentIndex++;
 		const spokeThisRound = this.#currentIndex;
@@ -490,6 +500,7 @@ export class DiscussionEngine {
 			this.notes = outcome.text;
 			this.notesHistory.push({ round, text: outcome.text, timestamp: Date.now() });
 			this.#consecutiveErrors = 0;
+			this.#accumulate(this.momUsage, outcome.usage);
 			this.#emit({ type: "notes", text: this.notes });
 		}
 
@@ -533,6 +544,7 @@ export class DiscussionEngine {
 		if (outcome.status === "error") throw new Error(`Minutes writer failed to draft the report: ${outcome.error}`);
 		this.report = outcome.text;
 		this.reportVersion = 1;
+		this.#accumulate(this.momUsage, outcome.usage);
 		this.reportHistory.push({ version: 1, text: outcome.text, timestamp: Date.now() });
 		this.#pendingReportDraft = false;
 		this.#reviewIndex = 0;
@@ -578,7 +590,7 @@ export class DiscussionEngine {
 			return "ok";
 		}
 		this.#consecutiveErrors = 0;
-		this.#accumulate(runtime, outcome.usage);
+		this.#accumulate(runtime.usage, outcome.usage);
 		const { text, approved } = parseApproval(outcome.text);
 		if (approved && epoch !== this.#steerEpoch) {
 			// Reviewed before the steer: the verdict is void, so ask again next pass.
@@ -649,6 +661,7 @@ export class DiscussionEngine {
 		if (outcome.status === "error") throw new Error(`Minutes writer failed to revise the report: ${outcome.error}`);
 		this.report = outcome.text;
 		this.reportVersion++;
+		this.#accumulate(this.momUsage, outcome.usage);
 		this.reportHistory.push({
 			version: this.reportVersion,
 			text: outcome.text,
@@ -701,12 +714,12 @@ export class DiscussionEngine {
 		this.#emit({ type: "completed", report: this.report });
 	}
 
-	#accumulate(runtime: ParticipantRuntime, usage: ModelUsage): void {
-		runtime.usage.input += usage.input;
-		runtime.usage.output += usage.output;
-		runtime.usage.total += usage.totalTokens;
-		runtime.usage.cost += usage.cost;
-		runtime.usage.turns++;
+	#accumulate(target: UsageTotals, usage: ModelUsage): void {
+		target.input += usage.input;
+		target.output += usage.output;
+		target.total += usage.totalTokens;
+		target.cost += usage.cost;
+		target.turns++;
 	}
 
 	async #runTurn(spec: TurnSpec): Promise<TurnOutcome> {

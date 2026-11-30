@@ -3,6 +3,7 @@ import { mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { isRecord } from "../core/guards.ts";
 import {
+	emptyUsage,
 	MESSAGE_KIND_LABELS,
 	THINKING_LEVELS,
 	type HarnessSettings,
@@ -286,6 +287,15 @@ function sanitize(raw: unknown, cwd: string): PersistedSessionState | null {
 	if (typeof raw.notes !== "string" || typeof raw.report !== "string") return null;
 	if (typeof raw.pendingReportDraft !== "boolean") return null;
 	if (typeof raw.quorumReached !== "boolean") return null;
+	// Legacy snapshots predate writer accounting; a missing value normalizes to zero.
+	let momUsage: UsageTotals;
+	if (raw.momUsage === undefined) {
+		momUsage = emptyUsage();
+	} else {
+		const parsed = sanitizeUsage(raw.momUsage);
+		if (!parsed) return null;
+		momUsage = parsed;
+	}
 	let pendingRevision: ReportFeedback | null = null;
 	if (raw.pendingRevision !== null) {
 		const parsed = sanitizeFeedback(raw.pendingRevision);
@@ -314,6 +324,7 @@ function sanitize(raw: unknown, cwd: string): PersistedSessionState | null {
 		pendingRevision,
 		pendingReportDraft: raw.pendingReportDraft,
 		quorumReached: raw.quorumReached,
+		momUsage,
 		runtime,
 		startedAt: raw.startedAt,
 		endedAt,
