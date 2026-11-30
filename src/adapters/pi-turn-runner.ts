@@ -191,6 +191,10 @@ export class PiTurnRunner implements TurnRunner {
 		};
 
 		try {
+			if (request.signal.aborted) {
+				turnController.abort();
+				return { status: "aborted" };
+			}
 			let step = 0;
 			while (true) {
 				const outcome = await this.#requestWithRetry(
@@ -245,15 +249,17 @@ export class PiTurnRunner implements TurnRunner {
 						};
 						turnController.signal.addEventListener("abort", onTurnAbort, { once: true });
 						const timeoutRace = Promise.withResolvers<never>();
+						timeoutRace.promise.catch(() => undefined);
+						abortRace.promise.catch(() => undefined);
 						let toolTimedOut = false;
 						const toolTimer = setTimeout(() => {
 							toolTimedOut = true;
 							toolController.abort();
 							timeoutRace.reject(new Error("tool timeout"));
 						}, this.#toolTimeoutMs);
-						const execution = spec.execute(call.arguments, toolController.signal);
-						execution.catch(() => undefined);
 						try {
+							const execution = spec.execute(call.arguments, toolController.signal);
+							execution.catch(() => undefined);
 							const result = await Promise.race([execution, timeoutRace.promise, abortRace.promise]);
 							content = result.content;
 							isError = result.isError === true;

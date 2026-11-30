@@ -268,6 +268,58 @@ describe("PiTurnRunner", () => {
 		}
 	});
 
+	test("contains synchronous tool throws as tool errors", async () => {
+		vi.useFakeTimers();
+		try {
+			const call = toolCall("call-sync", "sync", {});
+			const tool: ToolSpec = {
+				name: "sync",
+				description: "sync throw",
+				parameters: { type: "object", properties: {} },
+				execute: () => {
+					throw new Error("SYNC_BOOM");
+				},
+			};
+			let requests = 0;
+			const stream: StreamFunction = () => {
+				requests++;
+				if (requests === 1) return streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }, toolDone([call])]);
+				return streamOf([textDone("AFTER_SYNC_THROW")]);
+			};
+			const runner = new PiTurnRunner(registry({ model }), {
+				stream,
+				retryDelayMs: 0,
+				tools: [tool],
+				toolTimeoutMs: 1000,
+			});
+
+			const result = await runner.run(request({ tools: [tool] }));
+
+			if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+			expect(result.text).toBe("AFTER_SYNC_THROW");
+			expect(result.toolCalls?.[0]?.error).toContain("SYNC_BOOM");
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("returns aborted without calling the stream for a pre-aborted signal", async () => {
+		const controller = new AbortController();
+		controller.abort();
+		let calls = 0;
+		const runner = new PiTurnRunner(registry({ model }), {
+			retryDelayMs: 0,
+			stream: () => {
+				calls++;
+				return streamOf([{ type: "text_delta", contentIndex: 0, delta: "IGNORED", partial: assistant() }]);
+			},
+		});
+
+		expect(await runner.run(request({ signal: controller.signal }))).toEqual({ status: "aborted" });
+		expect(calls).toBe(0);
+	});
+
 	test("returns aborted when the signal is aborted", async () => {
 		const controller = new AbortController();
 		controller.abort();
@@ -619,6 +671,64 @@ describe("PiTurnRunner", () => {
 			vi.advanceTimersByTime(1000);
 
 			expect(await pending).toEqual({ status: "error", error: "Turn timed out after 1000ms" });
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("times out the turn while a tool is running", async () => {
+		vi.useFakeTimers();
+		try {
+			const started = Promise.withResolvers<void>();
+			const call = toolCall("call-hang", "hang", {});
+			const tool = toolSpec("hang", async () => {
+				started.resolve();
+				await new Promise<void>(() => {});
+				return { content: "NEVER" };
+			});
+			const stream: StreamFunction = () =>
+				streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }, toolDone([call])]);
+			const runner = new PiTurnRunner(registry({ model }), {
+				stream,
+				retryDelayMs: 0,
+				tools: [tool],
+				toolTimeoutMs: 5000,
+				turnTimeoutMs: 1000,
+			});
+
+			const pending = runner.run(request({ tools: [tool] }));
+			await started.promise;
+			vi.advanceTimersByTime(1000);
+
+			expect(await pending).toEqual({ status: "error", error: "Turn timed out after 1000ms" });
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("times out the turn during the retry delay", async () => {
+		vi.useFakeTimers();
+		try {
+			let calls = 0;
+			const stream: StreamFunction = () => {
+				calls++;
+				return streamOf([{ type: "error", reason: "error", error: assistant("429 rate limited") }]);
+			};
+			const runner = new PiTurnRunner(registry({ model }), {
+				stream,
+				retryDelayMs: 5000,
+				turnTimeoutMs: 1000,
+			});
+
+			const pending = runner.run(request());
+			for (let tick = 0; tick < 100 && vi.getTimerCount() < 2; tick++) await Promise.resolve();
+			expect(vi.getTimerCount()).toBe(2);
+			vi.advanceTimersByTime(1000);
+
+			expect(await pending).toEqual({ status: "error", error: "Turn timed out after 1000ms" });
+			expect(calls).toBe(1);
 			expect(vi.getTimerCount()).toBe(0);
 		} finally {
 			vi.useRealTimers();

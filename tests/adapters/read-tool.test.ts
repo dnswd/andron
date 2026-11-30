@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
 	createReadTool,
 	MAX_DIR_ENTRIES,
+	MAX_LINE_BYTES,
 	MAX_READ_BYTES,
 } from "../../src/adapters/tools/read.ts";
 
@@ -125,6 +126,28 @@ describe("read tool", () => {
 		expect((await runRead(root, { path: "one.txt", offset: 0 })).isError).toBe(true);
 		expect((await runRead(root, { path: "one.txt", limit: 0 })).isError).toBe(true);
 		expect((await runRead(root, { path: "one.txt", offset: 99 })).isError).toBe(true);
+	});
+
+	test("rejects a single line above the memory guard", async () => {
+		const root = await workspace();
+		await writeFile(join(root, "line.txt"), "x".repeat(MAX_LINE_BYTES + 1));
+		const result = await runRead(root, { path: "line.txt" });
+		expect(result.isError).toBe(true);
+		expect(result.content).toContain(`Line exceeds ${MAX_LINE_BYTES} bytes`);
+
+		await writeFile(join(root, "line-newline.txt"), `${"x".repeat(MAX_LINE_BYTES + 1)}\n`);
+		const newlineResult = await runRead(root, { path: "line-newline.txt" });
+		expect(newlineResult.isError).toBe(true);
+		expect(newlineResult.content).toContain(`Line exceeds ${MAX_LINE_BYTES} bytes`);
+	});
+
+	test("decodes a multi-byte character straddling a read chunk", async () => {
+		const root = await workspace();
+		await writeFile(join(root, "straddle.txt"), `${"a".repeat(16_383)}é\nDONE`);
+		const result = await runRead(root, { path: "straddle.txt" });
+		expect(result.isError).toBeUndefined();
+		expect(result.content).toContain("é");
+		expect(result.content).toContain("DONE");
 	});
 
 	test("pages into a file larger than 8 MiB with offset", async () => {

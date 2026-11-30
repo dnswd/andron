@@ -7,6 +7,7 @@ import type { ToolSpec } from "../../core/tools.ts";
 export const MAX_READ_BYTES = 64 * 1024;
 export const MAX_READ_LINES = 2000;
 export const MAX_DIR_ENTRIES = 200;
+export const MAX_LINE_BYTES = 256 * 1024;
 const READ_CHUNK_BYTES = 16 * 1024;
 
 const SKIPPED_DIRS = new Set([".git", "node_modules"]);
@@ -84,8 +85,8 @@ async function listDirectory(target: string, requested: string, signal: AbortSig
 class ReadToolError extends Error {}
 
 /**
- * Stream lines with bounded memory. A single line is buffered whole; a line
- * longer than the output cap therefore cannot be resumed inside via offset.
+ * Stream lines with bounded memory. A single line is buffered whole but is
+ * rejected above MAX_LINE_BYTES; line-based offsets cannot resume inside a line.
  */
 async function* fileLines(target: string, requested: string, signal: AbortSignal): AsyncGenerator<string> {
 	const stream = createReadStream(target, { highWaterMark: READ_CHUNK_BYTES });
@@ -108,10 +109,16 @@ async function* fileLines(target: string, requested: string, signal: AbortSignal
 			while (newline >= 0) {
 				let line = carry.slice(0, newline);
 				if (line.endsWith("\r")) line = line.slice(0, -1);
+				if (Buffer.byteLength(line, "utf8") > MAX_LINE_BYTES) {
+					throw new ReadToolError(`Line exceeds ${MAX_LINE_BYTES} bytes; read the file with a smaller range`);
+				}
 				carry = carry.slice(newline + 1);
 				yield line;
 				if (signal.aborted) throw new ReadToolError("read aborted");
 				newline = carry.indexOf("\n");
+			}
+			if (Buffer.byteLength(carry, "utf8") > MAX_LINE_BYTES) {
+				throw new ReadToolError(`Line exceeds ${MAX_LINE_BYTES} bytes; read the file with a smaller range`);
 			}
 		}
 		if (signal.aborted) throw new ReadToolError("read aborted");
