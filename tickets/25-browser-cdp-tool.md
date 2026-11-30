@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P3
 - **Type:** Feature (large, network)
-- **Status:** Blocked — depends on 18, 20
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `213f00d`, `57ebd69`, `28b8760`
 - **Area:** new `src/adapters/tools/browser.ts`, config for CDP endpoint
 - **Source:** "browser tool missing (cdp)"
 - **Found:** 2026-11-30
@@ -69,3 +70,11 @@ Participants cannot browse. OMP exposes a full browser subsystem (CDP/relay/WebK
 - Blocked by 18 (runtime) and 20 (permissions); artifact output depends on 17.
 - Priority P3 because it is large and security-sensitive; read/edit/shell/search deliver more value first.
 - Browser content is untrusted and can contain prompt-injection text; keep snapshots as tool results with clear delimiters, and do not let the page instruct other tools implicitly.
+
+## Resolution (2026-11-30)
+
+- Added a CDP browser tool with attach-only operation, page navigation, and framed/untrusted page text. `57ebd69` bounded attach and framed page content; `28b8760` waits for a new document on navigate.
+- Verifier initially failed and passed after these fixes.
+- Accepted limits: attach-only (no Chromium launch); no real-browser smoke test; per-phase connect timeout (worst case 2x); identity-unavailable paths error rather than returning stale snapshots; same-document/hash navigation times out; no screenshots; page text is framed as untrusted.
+
+Verification: verifier PASS after fixes; `bun test` and `bun run typecheck` clean; no `any`/new `as` in production changes.

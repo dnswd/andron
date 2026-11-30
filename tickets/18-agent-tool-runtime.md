@@ -114,10 +114,14 @@ Snapshot-schema gate: adding `toolCalls`/`fileMutations` to `PersistedSessionSta
 
 Milestone 1 (`18` + `21`) is complete in `0cde611`/`fbcb27d`/`bb627f0`: the core `ToolSpec`/`ToolCallRecord` seam, the multi-step pi-ai tool loop, persisted `toolCalls`, per-participant `tools` allowlists, the read tool, and config/snapshot sanitizers. No UI surface yet.
 
-Remaining: `23` shell, `25` browser, `26` file history, `28` writer tool permissions.
+Remaining: `28` writer tool permissions.
 
 Milestone 2 is complete for participant visibility and permissions (`2cda445`, `b1c269a`); the writer remains tool-less and its permissions are tracked in ticket 28.
 
 Milestone 3 (`22` + `24`) is complete in `5a9fe29`/`7d18530`/`4c2ac17`.
+
+Milestone 4 (shell `23` + browser `25`) is complete in `8d2cafd` and `213f00d`/`57ebd69`/`28b8760`.
+
+Milestone 5 (file history `26`) is complete in `e371721`; only ticket 28 remains open under this epic.
 
 Note: tool inputs are persisted raw/unredacted; ticket 19 added display/export redaction only.

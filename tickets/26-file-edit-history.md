@@ -3,7 +3,8 @@
 - **Severity:** Low
 - **Priority:** P3
 - **Type:** Feature
-- **Status:** Blocked — depends on 18, 22
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `e371721`
 - **Area:** `src/ui/discussion/screen.ts` (roster), `src/core/engine.ts` snapshot, `src/core/export.ts`
 - **Source:** "sidebar should show written/edited files history"
 - **Found:** 2026-11-30
@@ -70,3 +71,11 @@ The roster sidebar shows participants, quorum, tokens, and the Minutes block; it
 - Blocked by `18` (tool runtime) and `22` (edit tool); it is the last milestone in the split listed in ticket 18.
 - Sidebar render changes follow the UI changed-lines policy (behavior-test coverage for changed logic; whole-file 100% not required).
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+
+## Resolution (2026-11-30)
+
+- Sidebar file-edit history is derived from persisted `FileMutation` records; the engine, snapshot (`fileMutations`), sanitizer, and export were extended in the same change.
+- Legacy snapshots without `fileMutations` restore with a top-level `[]` (transcript tool cards may still show mutations from their own records).
+- Accepted limits: paths are rendered/exported raw; the hidden indicator is omitted when height allows fewer than 8 rows; no raw-ANSI attribution assertion.
+
+Verification: verifier PASS; `bun test` and `bun run typecheck` clean; no `any`/new `as` in production changes.

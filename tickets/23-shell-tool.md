@@ -3,7 +3,8 @@
 - **Severity:** High (security-sensitive)
 - **Priority:** P2
 - **Type:** Feature (host execution)
-- **Status:** Blocked — depends on 18, 20
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `8d2cafd`
 - **Area:** new `src/adapters/tools/shell.ts`, policy in 18/20
 - **Source:** "run shell tool (ala oh-my-pi)"
 - **Found:** 2026-11-30
@@ -71,3 +72,11 @@ Participants cannot run commands. A shell tool would let them run tests, builds,
 - Blocked by 18 and 20; approval UI can be part of 18's policy.
 - Prompt-injection risk must be stated in the README when this ships. Recommend default off and a first-run warning.
 - Ticket 26 can optionally include shell commands in the history; scope it to file mutations only to keep the sidebar focused.
+
+## Resolution (2026-11-30)
+
+- Added a shell execution tool with host-side approval prompting, registered with the other tools in `App` and exposed through the tool policy.
+- Tests cover execution, approval, and rejection paths.
+- Accepted low limits: approval is shared across participants for an identical cwd+command; the approval display does not escape Unicode bidi; output truncation may split a UTF-8 sequence.
+
+Verification: verifier PASS; `bun test` and `bun run typecheck` clean; no `any`/new `as` in production changes.
