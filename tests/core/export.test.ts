@@ -72,7 +72,7 @@ describe("session export", () => {
 
 	test("includes zero usage when no turns are recorded", () => {
 		const markdown = buildSessionMarkdown(input);
-		expect(markdown).toContain("usage: 0 turns · 0 tokens · $0.0000");
+		expect(markdown).toContain("usage: 0 turns · 0 tokens · —");
 	});
 
 	test("includes participant and writer usage", () => {
@@ -84,13 +84,13 @@ describe("session export", () => {
 					{
 						quorum: true,
 						approved: true,
-						usage: { input: 1200, output: 800, total: 2000, cost: 0.0123, turns: 3 },
+						usage: { input: 1200, output: 800, total: 2000, cost: 0.0042, turns: 3 },
 					},
 				],
 			]),
-			momUsage: { input: 100, output: 50, total: 150, cost: 0.0012, turns: 2 },
+			momUsage: { input: 100, output: 50, total: 150, cost: 0.02, turns: 2 },
 		});
-		expect(markdown).toContain("usage: 3 turns · 2000 tokens · $0.0123");
-		expect(markdown).toContain("usage: 2 turns · 150 tokens · $0.0012");
+		expect(markdown).toContain("usage: 3 turns · 2000 tokens · $0.0042");
+		expect(markdown).toContain("usage: 2 turns · 150 tokens · $0.02");
 	});
 });

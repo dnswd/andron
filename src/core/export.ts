@@ -19,11 +19,17 @@ export interface SessionExport {
 	momUsage?: UsageTotals;
 }
 
+function exportCost(cost: number): string {
+	if (!Number.isFinite(cost) || cost <= 0) return "—";
+	if (cost < 0.01) return `$${cost.toFixed(4)}`;
+	return `$${cost.toFixed(2)}`;
+}
+
 function usageSuffix(usage: UsageTotals | undefined): string {
 	const turns = usage?.turns ?? 0;
 	const total = usage?.total ?? 0;
 	const cost = usage?.cost ?? 0;
-	return ` — usage: ${turns} turns · ${total} tokens · $${cost.toFixed(4)}`;
+	return ` — usage: ${turns} turns · ${total} tokens · ${exportCost(cost)}`;
 }
 
 function duration(ms: number): string {
