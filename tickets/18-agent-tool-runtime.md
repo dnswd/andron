@@ -3,7 +3,8 @@
 - **Severity:** High
 - **Priority:** P1
 - **Type:** Epic / Feature
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `0cde611`, `2cda445`, `b1c269a`, `5a9fe29`, `7d18530`, `8d2cafd`, `213f00d`, `e371721`, `bb8fe15`
 - **Area:** `src/core/turn-runner.ts`, `src/core/engine.ts`, `src/adapters/pi-turn-runner.ts`, new `src/adapters/tools/`, UI
 - **Source:** "see tool calls, currently we can't see each tool call"; "enable disable tool per agent"; "read/edit/shell/search/browser tool"
 - **Found:** 2026-11-30
@@ -114,14 +115,22 @@ Snapshot-schema gate: adding `toolCalls`/`fileMutations` to `PersistedSessionSta
 
 Milestone 1 (`18` + `21`) is complete in `0cde611`/`fbcb27d`/`bb627f0`: the core `ToolSpec`/`ToolCallRecord` seam, the multi-step pi-ai tool loop, persisted `toolCalls`, per-participant `tools` allowlists, the read tool, and config/snapshot sanitizers. No UI surface yet.
 
-Remaining: `28` writer tool permissions.
+Remaining: none.
 
-Milestone 2 is complete for participant visibility and permissions (`2cda445`, `b1c269a`); the writer remains tool-less and its permissions are tracked in ticket 28.
+Milestone 2 is complete for participant visibility and permissions (`2cda445`, `b1c269a`); the writer was tool-less at this point and its permissions landed later in ticket 28.
 
 Milestone 3 (`22` + `24`) is complete in `5a9fe29`/`7d18530`/`4c2ac17`.
 
 Milestone 4 (shell `23` + browser `25`) is complete in `8d2cafd` and `213f00d`/`57ebd69`/`28b8760`.
 
-Milestone 5 (file history `26`) is complete in `e371721`; only ticket 28 remains open under this epic.
+Milestone 5 (file history `26`) is complete in `e371721`.
+
+Ticket 28 (writer tool permissions) is complete in `bb8fe15`; the epic is fully delivered.
 
 Note: tool inputs are persisted raw/unredacted; ticket 19 added display/export redaction only.
+
+## Resolution (2026-11-30)
+
+All milestones are delivered: the tool loop and read tool, participant visibility and permissions, edit/search, shell/browser, file-edit history, and writer tool permissions. Every ticket in the split is resolved and the epic has no open children.
+
+Verification: verifier PASS for each milestone; `bun test` and `bun run typecheck` clean; no `any`/new `as` in production changes.
