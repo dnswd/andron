@@ -104,6 +104,16 @@ Keys:
 
 Mouse capture is enabled so the wheel can scroll during a streaming turn. That claims the terminal's pointer events; hold **Shift while dragging** to select and copy text with the terminal's native selection.
 
+### Tools
+
+Tools are opt-in per participant in the setup tool picker; participants start with **no tools**, and the Minutes writer is always tool-less. The build exposes `read`, `grep`, and `glob` (read-only), `edit` and `write` (mutating, workspace-confined), and `shell` (`host` risk, disabled unless explicitly enabled for a participant).
+
+`shell` runs commands with `/bin/sh -c` on the host, in the session workspace, non-interactively and without a TTY. It inherits the user's environment and is **not sandboxed**: commands can read or modify anything the user can, and prompt injection from the topic, attachments, another agent, or a command's own output can induce execution. Enable it only for agents you trust with host access.
+
+The working directory is workspace-relative and confined; absolute paths, traversal, and symlink escapes are rejected. Commands default to a 30 s timeout (100 ms minimum, 5 min maximum), each output stream is capped at 64 KiB with an explicit truncation marker, and a non-zero exit is a normal result. Timeout or abort terminates the whole process group (SIGTERM, then SIGKILL), so no child process is left running. Only POSIX shells are supported.
+
+Before running an unapproved command, the discussion screen shows the exact command, cwd, and timeout and asks for approval: `a` allows once, `s` allows that exact command in that cwd for this session, and `d`/`esc` denies it; `ctrl+c` stops and quits. Denial returns a tool error and never spawns a process.
+
 ### Steering
 
 Typing in the composer appends a `USER STEERING` message to the public transcript. With `steering interrupt` (default) the in-flight turn is aborted and re-run with the steer visible; the speaking order continues from the same participant. With `steering queue` the in-flight turn finishes first. Either way, quorum votes and report approvals reset, because every participant must re-evaluate the new direction; no early round exit can occur until every participant has voted again.

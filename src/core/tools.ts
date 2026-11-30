@@ -7,6 +7,10 @@ export interface ToolSpec {
 	parameters: Record<string, unknown>;
 	/** Impact tier shown in setup; missing tiers are treated as host tools. */
 	risk?: ToolRisk;
+	/** Per-call timeout override; defaults to the runner's tool timeout. */
+	timeoutMs?: number;
+	/** Clear per-session state (approval caches, etc.) before a new or resumed session. */
+	resetSession?(): void;
 	execute(input: unknown, signal: AbortSignal): Promise<ToolExecutionResult>;
 }
 

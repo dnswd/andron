@@ -242,6 +242,7 @@ export class PiTurnRunner implements TurnRunner {
 						content = `Tool "${call.name}" is not available.`;
 						isError = true;
 					} else {
+						const toolTimeoutMs = spec.timeoutMs ?? this.#toolTimeoutMs;
 						const toolController = new AbortController();
 						const abortRace = Promise.withResolvers<never>();
 						const onTurnAbort = () => {
@@ -257,7 +258,7 @@ export class PiTurnRunner implements TurnRunner {
 							toolTimedOut = true;
 							toolController.abort();
 							timeoutRace.reject(new Error("tool timeout"));
-						}, this.#toolTimeoutMs);
+						}, toolTimeoutMs);
 						try {
 							const execution = spec.execute(call.arguments, toolController.signal);
 							execution.catch(() => undefined);
@@ -269,7 +270,7 @@ export class PiTurnRunner implements TurnRunner {
 							const afterToolAbort = terminal();
 							if (afterToolAbort) return afterToolAbort;
 							if (toolTimedOut) {
-								content = `Tool "${call.name}" timed out after ${this.#toolTimeoutMs}ms`;
+								content = `Tool "${call.name}" timed out after ${toolTimeoutMs}ms`;
 								isError = true;
 							} else {
 								content = error instanceof Error ? error.message : String(error);

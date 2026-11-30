@@ -59,12 +59,13 @@ function textDone(text: string): AssistantMessageEvent {
 	return { type: "done", reason: "stop", message: assistantWith([{ type: "text", text }]) };
 }
 
-function toolSpec(name: string, execute: ToolSpec["execute"]): ToolSpec {
+function toolSpec(name: string, execute: ToolSpec["execute"], overrides: Partial<ToolSpec> = {}): ToolSpec {
 	return {
 		name,
 		description: `${name} tool`,
 		parameters: { type: "object", properties: {}, additionalProperties: false },
 		execute,
+		...overrides,
 	};
 }
 
@@ -640,6 +641,54 @@ describe("PiTurnRunner", () => {
 				isError: true,
 				content: [{ type: "text", text: 'Tool "slow" timed out after 1000ms' }],
 			});
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("uses a tool's per-spec timeout instead of the runner default", async () => {
+		vi.useFakeTimers();
+		try {
+			const started = Promise.withResolvers<void>();
+			const call = toolCall("call-spec-slow", "spec-slow", {});
+			const tool = toolSpec(
+				"spec-slow",
+				async () => {
+					started.resolve();
+					await new Promise<void>(() => {});
+					return { content: "NEVER" };
+				},
+				{ timeoutMs: 4000 },
+			);
+			let requests = 0;
+			const stream: StreamFunction = () => {
+				requests++;
+				if (requests === 1) {
+					return streamOf([
+						{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() },
+						toolDone([call]),
+					]);
+				}
+				return streamOf([textDone("AFTER_SPEC_TIMEOUT")]);
+			};
+			const runner = new PiTurnRunner(registry({ model }), {
+				stream,
+				retryDelayMs: 0,
+				tools: [tool],
+				toolTimeoutMs: 1000,
+			});
+
+			const pending = runner.run(request({ tools: [tool] }));
+			await started.promise;
+			vi.advanceTimersByTime(1000);
+			expect(vi.getTimerCount()).toBeGreaterThan(0);
+			vi.advanceTimersByTime(3000);
+			const result = await pending;
+
+			if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+			expect(result.text).toBe("AFTER_SPEC_TIMEOUT");
+			expect(result.toolCalls?.[0]?.error).toContain('Tool "spec-slow" timed out after 4000ms');
 			expect(vi.getTimerCount()).toBe(0);
 		} finally {
 			vi.useRealTimers();

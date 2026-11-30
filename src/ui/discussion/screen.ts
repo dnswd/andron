@@ -33,6 +33,8 @@ import {
 } from "./agent-log.ts";
 import { modalFrame, modalInnerWidth } from "../components/modal.ts";
 import { transcriptToolCallLines } from "./tool-call.ts";
+import type { ShellApprovalRequest } from "../../adapters/tools/shell.ts";
+import type { ApprovalBroker } from "./approval.ts";
 
 export interface DiscussionCallbacks {
 	onReturnToSetup(): void;
@@ -65,6 +67,14 @@ function slugify(value: string): string {
 		.replace(/^-+|-+$/g, "")
 		.slice(0, 40);
 	return slug || "session";
+}
+
+/** Keep control characters from spoofing the approval modal; printable text is unchanged. */
+function displaySafe(value: string): string {
+	return value.replace(/[\u0000-\u001f\u007f]/g, (character) => {
+		const code = character.charCodeAt(0).toString(16).padStart(2, "0");
+		return `\\x${code}`;
+	});
 }
 
 /** Rows moved by one vertical wheel notch. */
@@ -100,6 +110,8 @@ export class DiscussionScreen implements Component {
 	#overlayCache: { key: string; lines: readonly string[] } | null = null;
 	#flash: { text: string; error: boolean } | null = null;
 	#unsubscribe: () => void;
+	#approval: ApprovalBroker | undefined;
+	#approvalUnsubscribe: (() => void) | undefined;
 	#ticker: NodeJS.Timeout | undefined = undefined;
 	#flashTimer: NodeJS.Timeout | undefined = undefined;
 
@@ -109,12 +121,15 @@ export class DiscussionScreen implements Component {
 		config: SessionConfig,
 		callbacks: DiscussionCallbacks,
 		artifacts?: DiscussionArtifacts,
+		approval?: ApprovalBroker,
 	) {
 		this.#ui = ui;
 		this.#engine = engine;
 		this.#config = config;
 		this.#callbacks = callbacks;
 		this.#artifacts = artifacts;
+		this.#approval = approval;
+		this.#approvalUnsubscribe = approval?.subscribe(() => this.#ui.requestRender());
 		this.#editor = new Editor(getEditorTheme());
 		this.#editor.focused = true;
 		this.#editor.placeholder = () =>
@@ -148,6 +163,8 @@ export class DiscussionScreen implements Component {
 
 	dispose(): void {
 		this.#unsubscribe();
+		this.#approvalUnsubscribe?.();
+		this.#approvalUnsubscribe = undefined;
 		clearInterval(this.#ticker);
 		clearTimeout(this.#flashTimer);
 		this.#ticker = undefined;
@@ -156,6 +173,10 @@ export class DiscussionScreen implements Component {
 
 	handleInput(data: string): void {
 		if (this.#handleMouseInput(data)) return;
+		if (this.#approval?.pending()) {
+			this.#handleApprovalInput(data);
+			return;
+		}
 		if (this.#overlay) {
 			this.#handleOverlayInput(data);
 			return;
@@ -262,6 +283,27 @@ export class DiscussionScreen implements Component {
 			this.#ui.requestRender();
 			return true;
 		});
+	}
+
+	#handleApprovalInput(data: string): void {
+		const approval = this.#approval;
+		if (!approval) return;
+		if (matchesKey(data, "ctrl+c")) {
+			approval.resolve("deny");
+			this.#engine.stop();
+			this.#callbacks.onQuit();
+			return;
+		}
+		if (data === "a") {
+			approval.resolve("once");
+		} else if (data === "s") {
+			approval.resolve("session");
+		} else if (data === "d" || matchesKey(data, "escape")) {
+			approval.resolve("deny");
+		} else {
+			return;
+		}
+		this.#ui.requestRender();
 	}
 
 	#handleOverlayInput(data: string): void {
@@ -424,6 +466,8 @@ export class DiscussionScreen implements Component {
 
 	render(width: number): readonly string[] {
 		const rows = Math.max(12, this.#ui.terminal.rows);
+		const approval = this.#approval?.pending();
+		if (approval) return this.#renderApproval(approval, width, rows);
 		if (this.#overlay) return this.#renderOverlay(width, rows);
 
 		const editorLines = this.#editor.render(width).map((line) => truncateToWidth(line, width));
@@ -724,6 +768,30 @@ export class DiscussionScreen implements Component {
 	#flashLine(width: number): string {
 		if (!this.#flash) return "";
 		return truncateToWidth(theme.fg(this.#flash.error ? "error" : "success", `  ${this.#flash.text}`), width);
+	}
+
+	#renderApproval(request: ShellApprovalRequest, width: number, rows: number): readonly string[] {
+		const lines = [
+			theme.fg("warning", "Host command: runs on your machine, inherits your environment, and is not sandboxed."),
+			"",
+			theme.fg("muted", "command"),
+			...request.command.split("\n").map((line) => `  ${theme.fg("text", displaySafe(line))}`),
+			"",
+			`${theme.fg("muted", "cwd")}      ${theme.fg("text", displaySafe(request.cwd))}`,
+			`${theme.fg("muted", "timeout")}  ${theme.fg("text", `${request.timeoutMs}ms`)}`,
+			"",
+			hintLine(
+				theme,
+				[
+					["a", "allow once"],
+					["s", "allow command this session"],
+					["d/esc", "deny"],
+					["ctrl+c", "stop"],
+				],
+				modalInnerWidth(width),
+			),
+		];
+		return modalFrame("SHELL APPROVAL", lines, width, rows);
 	}
 
 	#renderOverlay(width: number, rows: number): readonly string[] {

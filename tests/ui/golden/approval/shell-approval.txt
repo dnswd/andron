@@ -1,0 +1,25 @@
+
+
+
+
+
+
+      ┌─ SHELL APPROVAL ─────────────────────────────────────────────────────────────────────┐
+      │ Host command: runs on your machine, inherits your environment, and is not sandboxed. │
+      │                                                                                      │
+      │ command                                                                              │
+      │   bun test tests/core/engine.test.ts                                                 │
+      │                                                                                      │
+      │ cwd      src                                                                         │
+      │ timeout  30000ms                                                                     │
+      │                                                                                      │
+      │ a allow once · s allow command this session · d/esc deny · ctrl+c stop               │
+      └──────────────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+<<<END>>>

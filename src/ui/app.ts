@@ -5,8 +5,10 @@ import { resolveTopicMentions } from "../adapters/topic-files.ts";
 import { createReadTool } from "../adapters/tools/read.ts";
 import { createEditTool, createWriteTool } from "../adapters/tools/edit.ts";
 import { createGlobTool, createGrepTool } from "../adapters/tools/search.ts";
+import { createShellTool } from "../adapters/tools/shell.ts";
+import { ApprovalBroker } from "./discussion/approval.ts";
 import type { ConfigStore, StoredConfig } from "../adapters/config-store.ts";
-import { buildToolCatalog, filterToolNames, type ToolCatalogEntry } from "../core/tools.ts";
+import { buildToolCatalog, filterToolNames, type ToolCatalogEntry, type ToolSpec } from "../core/tools.ts";
 import { DiscussionEngine } from "../core/engine.ts";
 import type { Catalog, ModelOption } from "../adapters/catalog.ts";
 import type { SessionStore } from "../adapters/session-store.ts";
@@ -106,6 +108,8 @@ export class App implements Component {
 	#sessions: PersistedSessionState[];
 	#toolCatalog: readonly ToolCatalogEntry[];
 	#availableToolNames: readonly string[];
+	#tools: readonly ToolSpec[];
+	#approval: ApprovalBroker;
 	#screen: Component & { dispose?(): void };
 	#done = Promise.withResolvers<void>();
 	#setupError = "";
@@ -131,8 +135,15 @@ export class App implements Component {
 			createGrepTool(process.cwd()),
 			createGlobTool(process.cwd()),
 		];
+		this.#approval = new ApprovalBroker();
+		tools.push(
+			createShellTool(process.cwd(), {
+				approve: (request, signal) => this.#approval.request(request, signal),
+			}),
+		);
 		this.#toolCatalog = buildToolCatalog(tools);
 		this.#availableToolNames = this.#toolCatalog.map((entry) => entry.name);
+		this.#tools = tools;
 		this.#runner = new PiTurnRunner(catalog.registry, { tools });
 		this.#config = configFromStored(stored, catalog, this.#availableToolNames);
 		this.#sessions = sessions.slice();
@@ -223,6 +234,7 @@ export class App implements Component {
 			this.#showSetup();
 			return;
 		}
+		this.#resetTools();
 		const engine = new DiscussionEngine(sessionConfig, this.#runner);
 		this.#setupError = "";
 		this.#attach(engine, () => engine.start(), sessionConfig);
@@ -231,9 +243,14 @@ export class App implements Component {
 	async #openSession(state: PersistedSessionState): Promise<void> {
 		this.#config = state.config;
 		this.#artifactWarning = (await syncSessionArtifacts(this.#stores.artifacts, state)) ?? "";
+		this.#resetTools();
 		const engine = new DiscussionEngine(this.#config, this.#runner, state);
 		const active = state.phase === "discussion" || state.phase === "reporting";
 		this.#attach(engine, active ? () => engine.resume() : () => Promise.resolve(), state.config);
+	}
+
+	#resetTools(): void {
+		for (const tool of this.#tools) tool.resetSession?.();
 	}
 
 	#attach(engine: DiscussionEngine, run: () => Promise<void>, sessionConfig: SessionConfig): void {
@@ -250,6 +267,7 @@ export class App implements Component {
 				onQuit: () => this.#finish(),
 			},
 			{ dir: artifactDir, warning: () => this.#artifactWarning || null },
+			this.#approval,
 		);
 		this.#replaceScreen(screen);
 		void run().catch((error) => {
