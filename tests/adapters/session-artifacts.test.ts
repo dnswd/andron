@@ -11,7 +11,7 @@ import {
 	writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { isRecord } from "../../src/core/guards.ts";
 import { createSessionArtifacts, ArtifactReadError } from "../../src/adapters/session-artifacts.ts";
 import { DEFAULT_SETTINGS, emptyUsage, type PersistedSessionState } from "../../src/core/types.ts";
@@ -188,6 +188,9 @@ describe("session artifacts", () => {
 
 		await writeFile(notePath, "TAMPERED");
 		expect((await artifacts.read(snapshot, { kind: "notes", round: 1 })).text).toBe("NOTE ONE");
+
+		await rm(dir, { recursive: true });
+		expect((await artifacts.read(snapshot, { kind: "notes", round: 1 })).text).toBe("NOTE ONE");
 	});
 
 	test("rebuilds a corrupt manifest", async () => {
@@ -311,6 +314,74 @@ describe("session artifacts", () => {
 		expect(newRead.text).toBe("BBBB");
 	});
 
+	test("rejects a symlinked session directory and removes only the link", async () => {
+		const root = await home();
+		const artifacts = createSessionArtifacts(root);
+		const snapshot = completed();
+		const dir = artifacts.dirFor(snapshot);
+		const projectDir = dirname(dir);
+		await mkdir(projectDir, { recursive: true });
+		const outside = join(root, "outside-session");
+		await mkdir(outside);
+		await writeFile(join(outside, "sentinel.txt"), "KEEP");
+		await symlink(outside, dir);
+
+		await expect(artifacts.sync(snapshot)).rejects.toThrow("safe directory");
+		expect(await readdir(outside)).toEqual(["sentinel.txt"]);
+		expect((await readError(artifacts.read(snapshot, { kind: "notes", round: 1 }))).code).toBe("unreadable");
+
+		await artifacts.remove(snapshot);
+		expect(await lstat(dir).catch(() => null)).toBeNull();
+		expect(await readFile(join(outside, "sentinel.txt"), "utf8")).toBe("KEEP");
+	});
+
+	test("rejects symlinked project and sessions directories", async () => {
+		const root = await home();
+		const artifacts = createSessionArtifacts(root);
+		const snapshot = completed();
+		const dir = artifacts.dirFor(snapshot);
+		const projectDir = dirname(dir);
+		const sessionsRoot = dirname(projectDir);
+		await mkdir(sessionsRoot, { recursive: true });
+		const outsideProject = join(root, "outside-project");
+		await mkdir(outsideProject);
+		await symlink(outsideProject, projectDir);
+
+		await expect(artifacts.sync(snapshot)).rejects.toThrow("safe directory");
+		expect(await readdir(outsideProject)).toEqual([]);
+		expect((await readError(artifacts.read(snapshot, { kind: "notes", round: 1 }))).code).toBe("unreadable");
+		await artifacts.remove(snapshot);
+		expect((await stat(outsideProject)).isDirectory()).toBe(true);
+
+		const secondRoot = await home();
+		const second = createSessionArtifacts(secondRoot);
+		const outsideSessions = join(secondRoot, "outside-sessions");
+		await mkdir(outsideSessions);
+		await symlink(outsideSessions, join(secondRoot, "sessions"));
+		await expect(second.sync(snapshot)).rejects.toThrow("safe directory");
+		expect(await readdir(outsideSessions)).toEqual([]);
+		expect((await readError(second.read(snapshot, { kind: "notes", round: 1 }))).code).toBe("unreadable");
+		await second.remove(snapshot);
+		expect((await stat(outsideSessions)).isDirectory()).toBe(true);
+	});
+
+	test("rejects a symlinked notes directory and reads heal to a typed error", async () => {
+		const root = await home();
+		const artifacts = createSessionArtifacts(root);
+		const snapshot = completed();
+		await artifacts.sync(snapshot);
+		const dir = artifacts.dirFor(snapshot);
+		const outside = join(root, "outside-notes");
+		await mkdir(outside);
+		await writeFile(join(outside, "sentinel.txt"), "KEEP");
+		await rm(join(dir, "notes"), { recursive: true });
+		await symlink(outside, join(dir, "notes"));
+
+		await expect(artifacts.sync(snapshot)).rejects.toThrow("safe directory");
+		expect((await readError(artifacts.read(snapshot, { kind: "notes", round: 1 }))).code).toBe("unreadable");
+		expect(await readFile(join(outside, "sentinel.txt"), "utf8")).toBe("KEEP");
+	});
+
 	test("removes the session artifact directory", async () => {
 		const root = await home();
 		const artifacts = createSessionArtifacts(root);
@@ -318,6 +389,8 @@ describe("session artifacts", () => {
 		await artifacts.sync(snapshot);
 		const dir = artifacts.dirFor(snapshot);
 
+		await artifacts.remove(snapshot);
+		await artifacts.flush();
 		await artifacts.remove(snapshot);
 		await artifacts.flush();
 

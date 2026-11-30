@@ -34,7 +34,7 @@ export function deleteSessionArtifacts(
 	state: PersistedSessionState,
 ): void {
 	sessions.delete(state);
-	void artifacts.remove(state);
+	void artifacts.remove(state).catch(() => undefined);
 }
 
 /**
@@ -55,7 +55,8 @@ export function createSessionPersistence(
 				.then(async () => {
 					sessions.save(state);
 					await sessions.flush();
-					const key = `${state.notesHistory.length}:${state.reportVersion}:${state.phase}`;
+					const lastNotes = state.notesHistory[state.notesHistory.length - 1]?.text ?? "";
+					const key = `${state.id}:${state.notesHistory.length}:${lastNotes.length}:${state.reportHistory.length}:${state.reportVersion}:${state.report.length}:${state.phase}`;
 					if (key === lastKey) return;
 					await artifacts.sync(state);
 					lastKey = key;

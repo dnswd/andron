@@ -102,6 +102,33 @@ describe("session persistence ordering", () => {
 		expect(statuses).toEqual(["ARTIFACT_DOWN", null]);
 	});
 
+	test("includes the session id in the artifact dedupe key", async () => {
+		const synced: string[] = [];
+		const persistence = createSessionPersistence(
+			{ save: () => undefined, flush: async () => undefined },
+			{
+				sync: async (value) => {
+					synced.push(value.id);
+				},
+			},
+		);
+
+		await persistence.record(state({ id: "session-a" }));
+		await persistence.record(state({ id: "session-b" }));
+		await persistence.record(state({ id: "session-b" }));
+
+		expect(synced).toEqual(["session-a", "session-b"]);
+	});
+
+	test("delete cleanup swallows remove failures", async () => {
+		deleteSessionArtifacts(
+			{ delete: () => undefined },
+			{ remove: async () => Promise.reject(new Error("REMOVE_DOWN")) },
+			state(),
+		);
+		await Promise.resolve();
+	});
+
 	test("wires open healing and delete cleanup", async () => {
 		const events: string[] = [];
 		const snapshot = state({ id: "session-wired" });

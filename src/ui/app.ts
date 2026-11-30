@@ -174,6 +174,7 @@ export class App implements Component {
 
 	async #startSession(): Promise<void> {
 		this.#persist();
+		this.#artifactWarning = "";
 		let sessionConfig: SessionConfig;
 		try {
 			sessionConfig = await this.#stores.prompts.resolve(this.#config);

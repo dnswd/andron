@@ -114,7 +114,7 @@ function reportPath(version: number, after: string | undefined): string {
 
 function expectedPath(ref: ArtifactRef): string {
 	if (ref.kind === "notes") return notesPath(ref.round);
-	if (ref.kind === "report") return `report/v${ref.version}`;
+	if (ref.kind === "report") return `report/v${ref.version}.md`;
 	return "final.md";
 }
 
@@ -295,6 +295,85 @@ function sessionDirFor(homeDir: string, state: PersistedSessionState): string {
 	return join(homeDir, "sessions", projectKey(state.cwd), state.id);
 }
 
+type DirectoryState = "ok" | "missing" | "unsafe";
+
+async function directoryState(path: string): Promise<DirectoryState> {
+	try {
+		const info = await lstat(path);
+		if (info.isSymbolicLink() || !info.isDirectory()) return "unsafe";
+		return "ok";
+	} catch {
+		return "missing";
+	}
+}
+
+async function ensureDirectory(path: string): Promise<void> {
+	const before = await directoryState(path);
+	if (before === "unsafe") throw new Error("Artifact path is not a safe directory");
+	if (before === "missing") await mkdir(path, { recursive: true });
+	const after = await directoryState(path);
+	if (after !== "ok") throw new Error("Artifact path is not a safe directory");
+}
+
+function sessionPaths(
+	homeDir: string,
+	state: PersistedSessionState,
+): { sessionsRoot: string; projectDir: string; sessionDir: string } | null {
+	if (!SESSION_ID.test(state.id)) return null;
+	const sessionsRoot = join(homeDir, "sessions");
+	const projectDir = join(sessionsRoot, projectKey(state.cwd));
+	return { sessionsRoot, projectDir, sessionDir: join(projectDir, state.id) };
+}
+
+async function prepareSessionWriteDir(homeDir: string, state: PersistedSessionState): Promise<string> {
+	const paths = sessionPaths(homeDir, state);
+	if (!paths) return "";
+	await ensureDirectory(paths.sessionsRoot);
+	await ensureDirectory(paths.projectDir);
+	await ensureDirectory(paths.sessionDir);
+	for (const subdir of ["notes", "report", "orphaned"]) {
+		await ensureDirectory(join(paths.sessionDir, subdir));
+	}
+	return paths.sessionDir;
+}
+
+async function inspectSessionRead(homeDir: string, state: PersistedSessionState): Promise<DirectoryState> {
+	const paths = sessionPaths(homeDir, state);
+	if (!paths) return "unsafe";
+	for (const path of [paths.sessionsRoot, paths.projectDir, paths.sessionDir]) {
+		const status = await directoryState(path);
+		if (status !== "ok") return status;
+	}
+	return "ok";
+}
+
+async function safeParentChain(dir: string, relative: string): Promise<boolean> {
+	const parts = relative.split("/");
+	let current = dir;
+	for (const part of parts.slice(0, -1)) {
+		current = join(current, part);
+		if ((await directoryState(current)) !== "ok") return false;
+	}
+	return true;
+}
+
+async function removeSessionDir(homeDir: string, state: PersistedSessionState): Promise<void> {
+	const paths = sessionPaths(homeDir, state);
+	if (!paths) return;
+	if ((await directoryState(paths.sessionsRoot)) !== "ok") return;
+	if ((await directoryState(paths.projectDir)) !== "ok") return;
+	try {
+		const info = await lstat(paths.sessionDir);
+		if (info.isSymbolicLink()) {
+			await rm(paths.sessionDir, { force: true });
+		} else if (info.isDirectory()) {
+			await rm(paths.sessionDir, { recursive: true, force: true });
+		}
+	} catch {
+		// Missing session directory.
+	}
+}
+
 async function loadManifest(dir: string): Promise<Manifest | null> {
 	try {
 		return parseManifest(JSON.parse(await readFile(join(dir, "manifest.json"), "utf8")));
@@ -365,12 +444,7 @@ async function quarantine(dir: string, relative: string): Promise<void> {
 async function quarantineOrphans(dir: string, desiredPaths: ReadonlySet<string>): Promise<void> {
 	const candidates: string[] = [];
 	for (const subdir of ["notes", "report"]) {
-		let entries;
-		try {
-			entries = await readdir(join(dir, subdir), { withFileTypes: true });
-		} catch {
-			continue;
-		}
+		const entries = await readdir(join(dir, subdir), { withFileTypes: true });
 		for (const entry of entries) {
 			if (entry.isFile()) candidates.push(`${subdir}/${entry.name}`);
 		}
@@ -388,10 +462,9 @@ async function quarantineOrphans(dir: string, desiredPaths: ReadonlySet<string>)
 }
 
 async function syncNow(homeDir: string, state: PersistedSessionState): Promise<void> {
-	const dir = sessionDirFor(homeDir, state);
+	const dir = await prepareSessionWriteDir(homeDir, state);
 	if (!dir) return;
 	const desired = buildDesired(state);
-	await mkdir(dir, { recursive: true });
 	await cleanTemps(dir);
 	for (const entry of desired) await writeIfNeeded(dir, entry);
 	await quarantineOrphans(dir, new Set(desired.map((entry) => entry.path)));
@@ -428,6 +501,7 @@ export function createSessionArtifacts(homeDir: string): SessionArtifacts {
 		if (manifest.sessionId !== state.id) return "stale";
 		const record = findRecord(manifest, entry);
 		if (!record || record.path !== entry.path) return "stale";
+		if (!(await safeParentChain(dir, record.path))) return "unreadable";
 		const target = resolve(dir, record.path);
 		if (!target.startsWith(`${resolve(dir)}${sep}`)) return "unreadable";
 		try {
@@ -464,6 +538,10 @@ export function createSessionArtifacts(homeDir: string): SessionArtifacts {
 			}
 			const entry = entryMatches[0];
 			if (!entry) throw new ArtifactReadError("not_found", state.id, ref, expectedPath(ref));
+			const treeState = await inspectSessionRead(homeDir, state);
+			if (treeState === "unsafe") {
+				throw new ArtifactReadError("unreadable", state.id, ref, entry.path);
+			}
 			let healed = false;
 			const heal = async (): Promise<void> => {
 				try {
@@ -493,9 +571,7 @@ export function createSessionArtifacts(homeDir: string): SessionArtifacts {
 		},
 
 		remove(state) {
-			const dir = sessionDirFor(homeDir, state);
-			if (!dir) return Promise.resolve();
-			return enqueue(() => rm(dir, { recursive: true, force: true }));
+			return enqueue(() => removeSessionDir(homeDir, state));
 		},
 
 		async flush() {
