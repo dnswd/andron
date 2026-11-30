@@ -564,6 +564,13 @@ function evaluateReply(value: unknown): Reply {
 	return { result: { result: { type: "object", value } } };
 }
 
+const DOCUMENT_STATE_EXPRESSION =
+	"(() => ({ href: location.href, readyState: document.readyState, identity: typeof performance !== 'undefined' && performance.timeOrigin !== undefined ? String(performance.timeOrigin) : null }))()";
+
+function documentReply(href: string, identity: string | null, readyState = "complete"): Reply {
+	return evaluateReply({ href, readyState, identity });
+}
+
 describe("browser ToolSpec", () => {
 	test("exposes the action schema and network risk", () => {
 		const { tool } = makeBrowserTool(() => undefined);
@@ -600,21 +607,15 @@ describe("browser ToolSpec", () => {
 		expect(transport.sent.at(-1)).toMatchObject({ method: "Runtime.evaluate", sessionId: "session-1" });
 	});
 
-	test("waits for a fresh readyState document, then returns a delimited snapshot", async () => {
-		const states = [
-			{ href: "http://old/", state: "complete" },
-			{ href: "http://fixture/", state: "complete" },
-		];
+	test("waits for a new document identity, then returns a delimited snapshot", async () => {
+		const states = [documentReply("http://old/", "1"), documentReply("http://fixture/", "2")];
 		const okHarness = makeBrowserTool(
 			(message) => {
 				if (message.method === "Page.navigate") return { result: { frameId: "frame-1" } };
 				if (message.method !== "Runtime.evaluate") return undefined;
 				const expression = record(message.params).expression;
-				if (expression === "location.href") {
-					return { result: { result: { type: "string", value: "http://old/" } } };
-				}
-				if (expression === "(() => ({ href: location.href, state: document.readyState }))()") {
-					return { result: { result: { type: "object", value: states.shift() } } };
+				if (expression === DOCUMENT_STATE_EXPRESSION) {
+					return states.shift() ?? documentReply("http://fixture/", "2");
 				}
 				return evaluateReply({ url: "http://fixture/", title: "Fixture", text: "Loaded text" });
 			},
@@ -633,25 +634,25 @@ describe("browser ToolSpec", () => {
 	});
 
 	test("retries while the navigation context settles and times out when it never commits", async () => {
-		let settling = true;
+		let beforeCall = true;
+		let afterCalls = 0;
 		const retry = makeBrowserTool(
 			(message) => {
 				if (message.method === "Page.navigate") return { result: { frameId: "frame-1" } };
 				if (message.method !== "Runtime.evaluate") return undefined;
 				const expression = record(message.params).expression;
-				if (expression === "location.href") {
-					return { result: { result: { type: "string", value: "http://old/" } } };
-				}
-				if (expression !== "(() => ({ href: location.href, state: document.readyState }))()") {
+				if (expression !== DOCUMENT_STATE_EXPRESSION) {
 					return evaluateReply({ url: "http://fixture/", title: "Fixture", text: "Ready" });
 				}
-				if (settling) {
-					settling = false;
+				if (beforeCall) {
+					beforeCall = false;
+					return documentReply("http://old/", "1");
+				}
+				afterCalls += 1;
+				if (afterCalls === 1) {
 					return { result: { exceptionDetails: { text: "Cannot find context" } } };
 				}
-				return {
-					result: { result: { type: "object", value: { href: "http://fixture/", state: "complete" } } },
-				};
+				return documentReply("http://fixture/", "2");
 			},
 			{ navigatePollMs: 0 },
 		);
@@ -664,13 +665,8 @@ describe("browser ToolSpec", () => {
 				if (message.method === "Page.navigate") return { result: { frameId: "frame-1" } };
 				if (message.method !== "Runtime.evaluate") return undefined;
 				const expression = record(message.params).expression;
-				if (expression === "location.href") {
-					return { result: { result: { type: "string", value: "http://old/" } } };
-				}
-				if (expression !== "(() => ({ href: location.href, state: document.readyState }))()") return undefined;
-				return {
-					result: { result: { type: "object", value: { href: "http://old/", state: "complete" } } },
-				};
+				if (expression !== DOCUMENT_STATE_EXPRESSION) return undefined;
+				return documentReply("http://old/", "1", "complete");
 			},
 			{ navigateTimeoutMs: 3, navigatePollMs: 1, sleep: async () => {} },
 		);
@@ -682,9 +678,7 @@ describe("browser ToolSpec", () => {
 	test("reports page navigation errors", async () => {
 		const errorHarness = makeBrowserTool((message) => {
 			if (message.method === "Page.navigate") return { result: { errorText: "net::ERR_FAILED" } };
-			if (message.method === "Runtime.evaluate") {
-				return { result: { result: { type: "string", value: "http://old/" } } };
-			}
+			if (message.method === "Runtime.evaluate") return documentReply("http://old/", "1");
 			return undefined;
 		});
 		const failed = await errorHarness.tool.execute({ action: "navigate", url: "http://bad/" }, signal());
@@ -693,9 +687,7 @@ describe("browser ToolSpec", () => {
 
 		const malformed = makeBrowserTool((message) => {
 			if (message.method === "Page.navigate") return { result: "not an object" };
-			if (message.method === "Runtime.evaluate") {
-				return { result: { result: { type: "string", value: "http://old/" } } };
-			}
+			if (message.method === "Runtime.evaluate") return documentReply("http://old/", "1");
 			return undefined;
 		});
 		const bad = await malformed.tool.execute({ action: "navigate", url: "http://bad/" }, signal());
@@ -1283,18 +1275,19 @@ describe("untrusted content framing", () => {
 
 describe("browser navigate context recovery", () => {
 	test("navigates when the previous execution context is already gone", async () => {
+		let beforeCall = true;
+		const states = [documentReply("http://fixture/", "10"), documentReply("http://fixture/", "11")];
 		const { tool } = makeBrowserTool(
 			(message) => {
 				if (message.method === "Page.navigate") return { result: { frameId: "frame-1" } };
 				if (message.method !== "Runtime.evaluate") return undefined;
 				const expression = record(message.params).expression;
-				if (expression === "location.href") {
-					return { result: { exceptionDetails: { text: "Cannot find context" } } };
-				}
-				if (expression === "(() => ({ href: location.href, state: document.readyState }))()") {
-					return {
-						result: { result: { type: "object", value: { href: "http://fixture/", state: "complete" } } },
-					};
+				if (expression === DOCUMENT_STATE_EXPRESSION) {
+					if (beforeCall) {
+						beforeCall = false;
+						return { result: { exceptionDetails: { text: "Cannot find context" } } };
+					}
+					return states.shift() ?? documentReply("http://fixture/", "11");
 				}
 				return evaluateReply({ url: "http://fixture/", title: "Fixture", text: "Recovered" });
 			},
@@ -1307,26 +1300,89 @@ describe("browser navigate context recovery", () => {
 });
 
 describe("browser navigate same URL", () => {
-	test("accepts a completed readyState for a target that equals the previous URL", async () => {
+	test("waits for a new document identity and never returns the old same-URL snapshot", async () => {
+		let newDocument = false;
+		const states = [
+			documentReply("http://fixture/", "1"),
+			documentReply("http://fixture/", "2"),
+		];
+		let firstNavigateState = true;
 		const { tool } = makeBrowserTool(
 			(message) => {
 				if (message.method === "Page.navigate") return { result: { frameId: "frame-1" } };
 				if (message.method !== "Runtime.evaluate") return undefined;
 				const expression = record(message.params).expression;
-				if (expression === "location.href") {
-					return { result: { result: { type: "string", value: "http://fixture/" } } };
+				if (expression === DOCUMENT_STATE_EXPRESSION) {
+					if (firstNavigateState) {
+						firstNavigateState = false;
+						return documentReply("http://fixture/", "1");
+					}
+					const next = states.shift() ?? documentReply("http://fixture/", "2");
+					const value = record(record(next.result).result).value;
+					if (isRecord(value) && value.identity === "2") newDocument = true;
+					return next;
 				}
-				if (expression === "(() => ({ href: location.href, state: document.readyState }))()") {
-					return {
-						result: { result: { type: "object", value: { href: "http://fixture/", state: "complete" } } },
-					};
-				}
-				return evaluateReply({ url: "http://fixture/", title: "Fixture", text: "Reloaded" });
+				return evaluateReply({
+					url: "http://fixture/",
+					title: "Fixture",
+					text: newDocument ? "Reloaded" : "STALE",
+				});
 			},
 			{ navigatePollMs: 0 },
 		);
 		const result = await tool.execute({ action: "navigate", url: "http://fixture/" }, signal());
 		expect(result.isError).toBeUndefined();
+		expect(result.content).not.toContain("STALE");
 		expect(result.content).toContain("Reloaded");
+	});
+
+	test("accepts equivalent URL spellings through document identity", async () => {
+		const states = [documentReply("http://fixture/", "2")];
+		let beforeCall = true;
+		const { tool } = makeBrowserTool(
+			(message) => {
+				if (message.method === "Page.navigate") return { result: { frameId: "frame-1" } };
+				if (message.method !== "Runtime.evaluate") return undefined;
+				const expression = record(message.params).expression;
+				if (expression !== DOCUMENT_STATE_EXPRESSION) {
+					return evaluateReply({ url: "http://fixture/", title: "Fixture", text: "Equivalent" });
+				}
+				if (beforeCall) {
+					beforeCall = false;
+					return documentReply("http://fixture", "1");
+				}
+				return states.shift() ?? documentReply("http://fixture/", "2");
+			},
+			{ navigatePollMs: 0 },
+		);
+		const result = await tool.execute({ action: "navigate", url: "http://fixture" }, signal());
+		expect(result.isError).toBeUndefined();
+		expect(result.content).toContain("Equivalent");
+	});
+});
+
+describe("browser navigate without document identity", () => {
+	test("uses a bounded href fallback and never returns a stale snapshot", async () => {
+		let beforeCall = true;
+		const { tool } = makeBrowserTool(
+			(message) => {
+				if (message.method === "Page.navigate") return { result: { frameId: "frame-1" } };
+				if (message.method !== "Runtime.evaluate") return undefined;
+				const expression = record(message.params).expression;
+				if (expression !== DOCUMENT_STATE_EXPRESSION) {
+					return evaluateReply({ url: "not a url", title: "Fixture", text: "STALE" });
+				}
+				if (beforeCall) {
+					beforeCall = false;
+					return documentReply("not a url", null);
+				}
+				return documentReply("not a url", null);
+			},
+			{ navigateTimeoutMs: 3, navigatePollMs: 1, sleep: async () => {} },
+		);
+		const result = await tool.execute({ action: "navigate", url: "http://fixture/" }, signal());
+		expect(result.isError).toBe(true);
+		expect(result.content).toContain("page did not finish loading within 3ms");
+		expect(result.content).not.toContain("STALE");
 	});
 });

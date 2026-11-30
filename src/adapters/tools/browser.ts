@@ -80,6 +80,23 @@ function sanitizeUntrusted(text: string): string {
 	return sanitized;
 }
 
+function normalizeUrl(value: string): string {
+	try {
+		return new URL(value).href;
+	} catch {
+		return value;
+	}
+}
+
+const DOCUMENT_STATE_EXPRESSION =
+	"(() => ({ href: location.href, readyState: document.readyState, identity: typeof performance !== 'undefined' && performance.timeOrigin !== undefined ? String(performance.timeOrigin) : null }))()";
+
+interface DocumentSnapshot {
+	href: string;
+	readyState: string;
+	identity: string | null;
+}
+
 async function defaultSleep(delayMs: number): Promise<void> {
 	await new Promise((resolve) => setTimeout(resolve, delayMs));
 }
@@ -199,40 +216,38 @@ export class BrowserTool implements ToolSpec {
 		return `${UNTRUSTED_CONTENT_START}\nURL: ${url}\nTITLE: ${title}\n\n${bounded.text}${suffix}\n${UNTRUSTED_CONTENT_END}`;
 	}
 
-	async #currentUrl(client: CdpClient, signal: AbortSignal): Promise<string> {
-		try {
-			const value = await this.#evaluate(client, "location.href", signal);
-			return typeof value === "string" ? value : "";
-		} catch (error) {
-			if (signal.aborted) throw error;
-			return "";
-		}
+	async #documentState(client: CdpClient, signal: AbortSignal): Promise<DocumentSnapshot> {
+		const value = await this.#evaluate(client, DOCUMENT_STATE_EXPRESSION, signal);
+		if (!isRecord(value)) throw new Error("document identity returned malformed data");
+		return {
+			href: normalizeUrl(typeof value.href === "string" ? value.href : ""),
+			readyState: typeof value.readyState === "string" ? value.readyState : "",
+			identity:
+				typeof value.identity === "string" && value.identity.length > 0 ? value.identity : null,
+		};
 	}
 
-	async #waitForReady(
-		client: CdpClient,
-		previousUrl: string,
-		targetUrl: string,
-		signal: AbortSignal,
-	): Promise<void> {
+	async #waitForReady(client: CdpClient, before: DocumentSnapshot | null, signal: AbortSignal): Promise<void> {
 		const timeoutMs = this.#options.navigateTimeoutMs ?? DEFAULT_NAVIGATE_TIMEOUT_MS;
 		const pollMs = this.#options.navigatePollMs ?? DEFAULT_NAVIGATE_POLL_MS;
 		const attempts = Math.max(1, Math.ceil(timeoutMs / Math.max(1, pollMs)));
 		const sleep = this.#options.sleep ?? defaultSleep;
+		let baselineIdentity: string | null = null;
+		let baselineHref: string | null = null;
 		for (let attempt = 0; attempt < attempts; attempt += 1) {
 			try {
-				const value = await this.#evaluate(
-					client,
-					"(() => ({ href: location.href, state: document.readyState }))()",
-					signal,
-				);
-				if (
-					isRecord(value) &&
-					value.state === "complete" &&
-					typeof value.href === "string" &&
-					(value.href !== previousUrl || value.href === targetUrl)
-				) {
-					return;
+				const current = await this.#documentState(client, signal);
+				if (current.readyState === "complete") {
+					if (before?.identity) {
+						if (current.identity !== null && current.identity !== before.identity) return;
+						if (current.identity === null && current.href !== before.href) return;
+					} else if (current.identity !== null) {
+						if (baselineIdentity === null) baselineIdentity = current.identity;
+						else if (current.identity !== baselineIdentity) return;
+					} else {
+						if (baselineHref === null) baselineHref = current.href;
+						else if (current.href !== baselineHref) return;
+					}
 				}
 			} catch (error) {
 				if (signal.aborted) throw error;
@@ -249,13 +264,18 @@ export class BrowserTool implements ToolSpec {
 		signal: AbortSignal,
 	): Promise<ToolExecutionResult> {
 		if (action.action === "navigate") {
-			const previousUrl = await this.#currentUrl(client, signal);
+			let before: DocumentSnapshot | null = null;
+			try {
+				before = await this.#documentState(client, signal);
+			} catch (error) {
+				if (signal.aborted) throw error;
+			}
 			const response = await client.send("Page.navigate", { url: action.url }, signal);
 			if (!isRecord(response)) throw new Error("Page.navigate returned a malformed response");
 			if (typeof response.errorText === "string" && response.errorText.length > 0) {
 				throw new Error(`navigation failed: ${response.errorText}`);
 			}
-			await this.#waitForReady(client, previousUrl, action.url, signal);
+			await this.#waitForReady(client, before, signal);
 			const snapshot = await this.#snapshot(client, signal);
 			return { content: `Navigated to ${action.url}.\n\n${snapshot}` };
 		}
