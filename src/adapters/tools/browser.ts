@@ -8,6 +8,9 @@ export const DEFAULT_NAVIGATE_TIMEOUT_MS = 10_000;
 export const DEFAULT_NAVIGATE_POLL_MS = 50;
 export const UNTRUSTED_CONTENT_START = "----- BEGIN UNTRUSTED PAGE CONTENT -----";
 export const UNTRUSTED_CONTENT_END = "----- END UNTRUSTED PAGE CONTENT -----";
+export const UNTRUSTED_EVAL_START = "----- BEGIN UNTRUSTED EVAL RESULT -----";
+export const UNTRUSTED_EVAL_END = "----- END UNTRUSTED EVAL RESULT -----";
+const UNTRUSTED_MARKERS = [UNTRUSTED_CONTENT_START, UNTRUSTED_CONTENT_END, UNTRUSTED_EVAL_START, UNTRUSTED_EVAL_END];
 
 export interface BrowserToolOptions extends CdpAttachOptions {
 	/** CDP discovery root, e.g. `http://127.0.0.1:9222`. */
@@ -71,6 +74,12 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
+function sanitizeUntrusted(text: string): string {
+	let sanitized = text;
+	for (const marker of UNTRUSTED_MARKERS) sanitized = sanitized.split(marker).join("[delimiter removed]");
+	return sanitized;
+}
+
 async function defaultSleep(delayMs: number): Promise<void> {
 	await new Promise((resolve) => setTimeout(resolve, delayMs));
 }
@@ -101,10 +110,19 @@ export class BrowserTool implements ToolSpec {
 	#options: BrowserToolOptions;
 	#client: CdpClient | undefined;
 	#clientPromise: Promise<CdpClient> | undefined;
+	#attachController: AbortController | undefined;
 	#disposed = false;
 
 	constructor(options: BrowserToolOptions) {
 		this.#options = options;
+	}
+
+	#untrustedError(label: string, error: unknown): ToolExecutionResult {
+		const message = sanitizeUntrusted(errorMessage(error));
+		return {
+			content: `${UNTRUSTED_CONTENT_START}\nBROWSER ERROR (${label})\n${message}\n${UNTRUSTED_CONTENT_END}`,
+			isError: true,
+		};
 	}
 
 	async execute(input: unknown, signal: AbortSignal): Promise<ToolExecutionResult> {
@@ -112,12 +130,12 @@ export class BrowserTool implements ToolSpec {
 		try {
 			if (this.#disposed) throw new Error("browser tool is disposed");
 			const parsed = parseBrowserInput(input);
-			if (typeof parsed === "string") return { content: parsed, isError: true };
+			if (typeof parsed === "string") return this.#untrustedError(label, parsed);
 			label = parsed.action;
 			const client = await this.#ensureClient(signal);
 			return await this.#runAction(client, parsed, signal);
 		} catch (error) {
-			return { content: `browser ${label} failed: ${errorMessage(error)}`, isError: true };
+			return this.#untrustedError(label, error);
 		}
 	}
 
@@ -125,16 +143,26 @@ export class BrowserTool implements ToolSpec {
 		if (this.#disposed) throw new Error("browser tool is disposed");
 		if (this.#client) return this.#client;
 		if (!this.#clientPromise) {
-			this.#clientPromise = attachCdp(this.#options.cdpUrl, this.#options, signal).then(
-				(client) => {
-					this.#client = client;
-					return client;
-				},
-				(error: unknown) => {
-					this.#clientPromise = undefined;
-					throw error;
-				},
-			);
+			const controller = new AbortController();
+			this.#attachController = controller;
+			const onAbort = () => controller.abort();
+			if (signal.aborted) controller.abort();
+			else signal.addEventListener("abort", onAbort, { once: true });
+			this.#clientPromise = attachCdp(this.#options.cdpUrl, this.#options, controller.signal)
+				.then(
+					(client) => {
+						this.#client = client;
+						return client;
+					},
+					(error: unknown) => {
+						this.#clientPromise = undefined;
+						throw error;
+					},
+				)
+				.finally(() => {
+					signal.removeEventListener("abort", onAbort);
+					if (this.#attachController === controller) this.#attachController = undefined;
+				});
 		}
 		return this.#clientPromise;
 	}
@@ -163,23 +191,49 @@ export class BrowserTool implements ToolSpec {
 			signal,
 		);
 		if (!isRecord(value)) throw new Error("snapshot returned malformed page data");
-		const url = typeof value.url === "string" ? value.url : "";
-		const title = typeof value.title === "string" ? value.title : "";
-		const text = typeof value.text === "string" ? value.text.trim() : "";
+		const url = sanitizeUntrusted(typeof value.url === "string" ? value.url : "");
+		const title = sanitizeUntrusted(typeof value.title === "string" ? value.title : "");
+		const text = sanitizeUntrusted(typeof value.text === "string" ? value.text.trim() : "");
 		const bounded = truncateText(text, this.#options.snapshotMaxBytes ?? MAX_BROWSER_SNAPSHOT_BYTES);
 		const suffix = bounded.truncated ? "\n[snapshot truncated]" : "";
 		return `${UNTRUSTED_CONTENT_START}\nURL: ${url}\nTITLE: ${title}\n\n${bounded.text}${suffix}\n${UNTRUSTED_CONTENT_END}`;
 	}
 
-	async #waitForReady(client: CdpClient, signal: AbortSignal): Promise<void> {
+	async #currentUrl(client: CdpClient, signal: AbortSignal): Promise<string> {
+		try {
+			const value = await this.#evaluate(client, "location.href", signal);
+			return typeof value === "string" ? value : "";
+		} catch (error) {
+			if (signal.aborted) throw error;
+			return "";
+		}
+	}
+
+	async #waitForReady(
+		client: CdpClient,
+		previousUrl: string,
+		targetUrl: string,
+		signal: AbortSignal,
+	): Promise<void> {
 		const timeoutMs = this.#options.navigateTimeoutMs ?? DEFAULT_NAVIGATE_TIMEOUT_MS;
 		const pollMs = this.#options.navigatePollMs ?? DEFAULT_NAVIGATE_POLL_MS;
 		const attempts = Math.max(1, Math.ceil(timeoutMs / Math.max(1, pollMs)));
 		const sleep = this.#options.sleep ?? defaultSleep;
 		for (let attempt = 0; attempt < attempts; attempt += 1) {
 			try {
-				const state = await this.#evaluate(client, "document.readyState", signal);
-				if (state === "complete") return;
+				const value = await this.#evaluate(
+					client,
+					"(() => ({ href: location.href, state: document.readyState }))()",
+					signal,
+				);
+				if (
+					isRecord(value) &&
+					value.state === "complete" &&
+					typeof value.href === "string" &&
+					(value.href !== previousUrl || value.href === targetUrl)
+				) {
+					return;
+				}
 			} catch (error) {
 				if (signal.aborted) throw error;
 				// Navigation replaces the execution context; retry until it settles.
@@ -195,12 +249,13 @@ export class BrowserTool implements ToolSpec {
 		signal: AbortSignal,
 	): Promise<ToolExecutionResult> {
 		if (action.action === "navigate") {
+			const previousUrl = await this.#currentUrl(client, signal);
 			const response = await client.send("Page.navigate", { url: action.url }, signal);
 			if (!isRecord(response)) throw new Error("Page.navigate returned a malformed response");
 			if (typeof response.errorText === "string" && response.errorText.length > 0) {
 				throw new Error(`navigation failed: ${response.errorText}`);
 			}
-			await this.#waitForReady(client, signal);
+			await this.#waitForReady(client, previousUrl, action.url, signal);
 			const snapshot = await this.#snapshot(client, signal);
 			return { content: `Navigated to ${action.url}.\n\n${snapshot}` };
 		}
@@ -232,18 +287,22 @@ export class BrowserTool implements ToolSpec {
 			return { content: `Typed into ${action.selector}.` };
 		}
 		const value = await this.#evaluate(client, action.expression, signal);
-		const rendered =
+		const serialized =
 			typeof value === "string" ? value : value === undefined ? "undefined" : (JSON.stringify(value) ?? String(value));
+		const rendered = sanitizeUntrusted(serialized);
 		const bounded = truncateText(rendered, this.#options.evalMaxBytes ?? MAX_BROWSER_EVAL_BYTES);
 		const suffix = bounded.truncated ? "\n[eval result truncated]" : "";
-		return { content: `UNTRUSTED EVAL RESULT\n${bounded.text}${suffix}\nEND UNTRUSTED EVAL RESULT` };
+		return { content: `${UNTRUSTED_EVAL_START}\n${bounded.text}${suffix}\n${UNTRUSTED_EVAL_END}` };
 	}
 
 	async #closeClient(): Promise<void> {
+		this.#attachController?.abort();
 		const pending = this.#clientPromise;
-		const client = this.#client ?? (pending ? await pending.catch(() => undefined) : undefined);
+		if (!this.#client && pending) await pending.catch(() => undefined);
+		const client = this.#client;
 		this.#client = undefined;
 		this.#clientPromise = undefined;
+		this.#attachController = undefined;
 		await client?.dispose();
 	}
 

@@ -34,7 +34,17 @@ export interface CdpTransport {
 	close(): void;
 }
 
-export type CdpTransportFactory = (url: string) => CdpTransport | Promise<CdpTransport>;
+export type CdpTransportFactory = (
+	url: string,
+	options?: CdpTransportConnectOptions,
+) => CdpTransport | Promise<CdpTransport>;
+
+/** Connection inputs forwarded to the WebSocket transport. */
+export interface CdpTransportConnectOptions {
+	signal?: AbortSignal;
+	timeoutMs?: number;
+	clock?: CdpClock;
+}
 
 /** Timer handle accepted by the injectable command clock. */
 export type CdpTimer = NodeJS.Timeout | number;
@@ -59,6 +69,8 @@ export interface CdpAttachOptions {
 	transportFactory?: CdpTransportFactory;
 	/** Command timer override; tests inject a manual clock. */
 	clock?: CdpClock;
+	/** Bound on discovery + WebSocket attach. */
+	connectTimeoutMs?: number;
 }
 
 interface PendingCommand {
@@ -71,6 +83,7 @@ interface PendingCommand {
 }
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 10_000;
+const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
 	if (signal?.aborted) throw new CdpAbortError("CDP operation aborted");
@@ -86,14 +99,86 @@ async function defaultFetchDiscovery(url: string, signal?: AbortSignal): Promise
 	return fetch(url, { signal });
 }
 
+interface BoundedSignal {
+	signal: AbortSignal;
+	timedOut(): boolean;
+	dispose(): void;
+}
+
+function boundedSignal(
+	external: AbortSignal | undefined,
+	timeoutMs: number,
+	clock: CdpClock,
+): BoundedSignal {
+	const controller = new AbortController();
+	let timedOut = false;
+	const onAbort = () => controller.abort();
+	if (external) {
+		if (external.aborted) controller.abort();
+		else external.addEventListener("abort", onAbort, { once: true });
+	}
+	const timer = clock.setTimeout(() => {
+		timedOut = true;
+		controller.abort();
+	}, timeoutMs);
+	return {
+		signal: controller.signal,
+		timedOut: () => timedOut,
+		dispose() {
+			clock.clearTimeout(timer);
+			external?.removeEventListener("abort", onAbort);
+		},
+	};
+}
+
+function raceAbort<T>(operation: Promise<T>, signal: AbortSignal, makeError: () => Error): Promise<T> {
+	if (signal.aborted) {
+		operation.catch(() => undefined);
+		return Promise.reject(makeError());
+	}
+	const aborted = Promise.withResolvers<never>();
+	const onAbort = () => aborted.reject(makeError());
+	signal.addEventListener("abort", onAbort, { once: true });
+	return Promise.race([operation, aborted.promise]).finally(() => signal.removeEventListener("abort", onAbort));
+}
+
 /** Open a Bun WebSocket and wait for the open event before sending commands. */
-export async function createWebSocketTransport(url: string): Promise<CdpTransport> {
+export async function createWebSocketTransport(
+	url: string,
+	options: CdpTransportConnectOptions = {},
+): Promise<CdpTransport> {
 	const socket = new WebSocket(url);
 	const opened = Promise.withResolvers<void>();
-	socket.addEventListener("open", () => opened.resolve(), { once: true });
-	socket.addEventListener("error", () => opened.reject(new CdpConnectionError("CDP WebSocket failed to open")), {
+	const clock = options.clock ?? SYSTEM_CLOCK;
+	const timeoutMs = options.timeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+	let settled = false;
+	let cleanup: (() => void) | undefined;
+	const finish = (error?: Error): void => {
+		if (settled) return;
+		settled = true;
+		cleanup?.();
+		if (error) {
+			socket.close();
+			opened.reject(error);
+			return;
+		}
+		opened.resolve();
+	};
+	const timer = clock.setTimeout(
+		() => finish(new CdpTimeoutError(`CDP WebSocket open timed out after ${timeoutMs}ms`)),
+		timeoutMs,
+	);
+	const onAbort = () => finish(new CdpAbortError("CDP WebSocket open aborted"));
+	cleanup = () => {
+		clock.clearTimeout(timer);
+		options.signal?.removeEventListener("abort", onAbort);
+	};
+	options.signal?.addEventListener("abort", onAbort, { once: true });
+	socket.addEventListener("open", () => finish(), { once: true });
+	socket.addEventListener("error", () => finish(new CdpConnectionError("CDP WebSocket failed to open")), {
 		once: true,
 	});
+	if (options.signal?.aborted) finish(new CdpAbortError("CDP WebSocket open aborted"));
 	await opened.promise;
 	return {
 		onMessage(handler) {
@@ -278,16 +363,31 @@ export async function attachCdp(
 	cdpUrl: string,
 	options: CdpAttachOptions = {},
 	signal?: AbortSignal,
-): Promise<CdpClient> {
+) : Promise<CdpClient> {
 	throwIfAborted(signal);
+	const clock = options.clock ?? SYSTEM_CLOCK;
+	const connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
 	const base = cdpUrl.replace(/\/+$/, "");
 	const discover = options.fetchDiscovery ?? defaultFetchDiscovery;
+	const discoveryBound = boundedSignal(signal, connectTimeoutMs, clock);
 	let response: Response;
 	try {
-		response = await discover(`${base}/json/version`, signal);
+		response = await raceAbort(
+			discover(`${base}/json/version`, discoveryBound.signal),
+			discoveryBound.signal,
+			() =>
+				discoveryBound.timedOut()
+					? new CdpTimeoutError(`CDP discovery timed out after ${connectTimeoutMs}ms`)
+					: new CdpAbortError("CDP discovery aborted"),
+		);
 	} catch (error) {
-		if (signal?.aborted) throw new CdpAbortError("CDP operation aborted");
+		if (discoveryBound.timedOut()) {
+			throw new CdpTimeoutError(`CDP discovery timed out after ${connectTimeoutMs}ms`);
+		}
+		if (signal?.aborted) throw new CdpAbortError("CDP discovery aborted");
 		throw new CdpAttachError(`CDP discovery failed: ${error instanceof Error ? error.message : String(error)}`);
+	} finally {
+		discoveryBound.dispose();
 	}
 	throwIfAborted(signal);
 	if (!response.ok) throw new CdpAttachError(`CDP discovery failed with HTTP ${response.status}`);
@@ -301,13 +401,40 @@ export async function attachCdp(
 	if (!webSocketDebuggerUrl) throw new CdpAttachError("CDP discovery did not return webSocketDebuggerUrl");
 
 	const factory = options.transportFactory ?? createWebSocketTransport;
+	const transportBound = boundedSignal(signal, connectTimeoutMs, clock);
 	let transport: CdpTransport;
 	try {
-		transport = await factory(webSocketDebuggerUrl);
+		const factoryPromise = Promise.resolve(
+			factory(webSocketDebuggerUrl, {
+				signal: transportBound.signal,
+				timeoutMs: connectTimeoutMs,
+				clock,
+			}),
+		);
+		factoryPromise.then(
+			(late) => {
+				if (transportBound.signal.aborted) late.close();
+			},
+			() => undefined,
+		);
+		transport = await raceAbort(
+			factoryPromise,
+			transportBound.signal,
+			() =>
+				transportBound.timedOut()
+					? new CdpTimeoutError(`CDP WebSocket connect timed out after ${connectTimeoutMs}ms`)
+					: new CdpAbortError("CDP WebSocket connect aborted"),
+		);
 	} catch (error) {
-		if (signal?.aborted) throw new CdpAbortError("CDP operation aborted");
+		if (transportBound.timedOut()) {
+			throw new CdpTimeoutError(`CDP WebSocket connect timed out after ${connectTimeoutMs}ms`);
+		}
+		if (signal?.aborted) throw new CdpAbortError("CDP WebSocket connect aborted");
 		throw new CdpAttachError(`CDP WebSocket failed: ${error instanceof Error ? error.message : String(error)}`);
+	} finally {
+		transportBound.dispose();
 	}
+	throwIfAborted(signal);
 	const client = CdpClient.fromTransport(
 		transport,
 		options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS,
