@@ -1,0 +1,24 @@
+◈ ANDRON AGENT LOG · Minutes · writer · notes and report versions
+────────────────────────────────────────────────────────────────────────────────────────────────────
+✻ notes · round 1
+  NOTES_WITH_TOOL
+⚙ read · ok · 100ms {"path":"notes.md"}
+  args {"path":"notes.md"}
+  NOTE_TOOL_OUTPUT
+
+✻ report v1
+  REPORT_WITH_TOOL
+⚙ read · ok · 100ms {"path":"report.md"}
+  args {"path":"report.md"}
+  REPORT_TOOL_OUTPUT
+
+
+
+
+
+
+
+
+
+esc back · ←→ switch speaker · ↑↓/pg scroll
+<<<END>>>

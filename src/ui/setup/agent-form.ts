@@ -73,11 +73,15 @@ export class AgentForm implements Component {
 	}
 
 	#fields(): number {
-		return this.#mom ? 3 : 5;
+		return this.#mom ? 4 : 5;
+	}
+
+	#toolsField(): number {
+		return this.#mom ? 2 : 3;
 	}
 
 	#promptField(): number {
-		return this.#mom ? 2 : 4;
+		return this.#mom ? 3 : 4;
 	}
 
 	#thinkingOptions(): readonly ThinkingLevel[] {
@@ -168,7 +172,7 @@ export class AgentForm implements Component {
 							this.#draft.thinking,
 						);
 						this.#picker = null;
-						this.#field = this.#mom ? 1 : 2;
+						this.#field = 2;
 						this.#ui.requestRender();
 					},
 					() => {
@@ -199,7 +203,7 @@ export class AgentForm implements Component {
 			}
 			return;
 		}
-		if (!this.#mom && this.#field === 3) {
+		if (this.#field === this.#toolsField()) {
 			if (matchesKey(data, "enter")) this.#openToolPicker();
 			return;
 		}
@@ -328,14 +332,19 @@ export class AgentForm implements Component {
 			const thinking =
 				this.#field === 2 ? theme.fg("accent", `◂ ${this.#draft.thinking} ▸`) : this.#draft.thinking;
 			lines.push(`${label(2, "Thinking")} ${thinking}`);
-			lines.push("");
-			const toolText = this.#draft.tools.length > 0 ? this.#draft.tools.join(", ") : "none";
-			lines.push(
-				`${label(3, "Tools   ")} ${
-					this.#field === 3 ? theme.fg("accent", toolText) : toolText === "none" ? theme.fg("dim", toolText) : toolText
-				}`,
-			);
 		}
+		lines.push("");
+		const toolsField = this.#toolsField();
+		const toolText = this.#draft.tools.length > 0 ? this.#draft.tools.join(", ") : "none";
+		lines.push(
+			`${label(toolsField, "Tools   ")} ${
+				this.#field === toolsField
+					? theme.fg("accent", toolText)
+					: toolText === "none"
+						? theme.fg("dim", toolText)
+						: toolText
+			}`,
+		);
 		lines.push("");
 		const promptField = this.#promptField();
 		const custom = this.#draft.systemPrompt.trim();

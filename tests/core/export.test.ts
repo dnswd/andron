@@ -1,6 +1,24 @@
 import { describe, expect, test } from "bun:test";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { buildSessionMarkdown } from "../../src/core/export.ts";
 import { DEFAULT_SETTINGS, type TranscriptMessage } from "../../src/core/types.ts";
+
+/**
+ * Export goldens live under `tests/core/golden/`.
+ * Regenerate with: UPDATE_GOLDENS=1 bun test tests/core/export.test.ts
+ */
+const GOLDEN_DIR = join(import.meta.dir, "golden");
+
+async function checkGolden(name: string, actual: string): Promise<void> {
+	const path = join(GOLDEN_DIR, name);
+	if (process.env.UPDATE_GOLDENS === "1") {
+		await mkdir(GOLDEN_DIR, { recursive: true });
+		await Bun.write(path, actual);
+		return;
+	}
+	expect(actual, `golden ${name} (update with UPDATE_GOLDENS=1)`).toBe(await Bun.file(path).text());
+}
 
 const messages: TranscriptMessage[] = [
 	{
@@ -158,6 +176,98 @@ describe("session export", () => {
 		expect(markdown).toContain("error:");
 		expect(markdown).toContain("TOOL_FAILED");
 		expect(markdown).toContain("…");
+	});
+
+	test("includes writer tool policy and recorded writer tool calls", () => {
+		const noteCall = {
+			id: "writer-note",
+			name: "read",
+			input: { path: "notes.md" },
+			output: "NOTE_OUTPUT",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		const reportCall = {
+			id: "writer-report",
+			name: "grep",
+			input: { pattern: "TODO" },
+			output: "REPORT_OUTPUT",
+			startedAt: 3,
+			endedAt: 4,
+		};
+		const markdown = buildSessionMarkdown({
+			...input,
+			config: {
+				...input.config,
+				mom: {
+					name: "Minutes",
+					provider: "p",
+					modelId: "m",
+					tools: ["read", "grep"],
+				},
+			},
+			notesHistory: [
+				{ round: 1, text: "NOTES_ONE", timestamp: 10, toolCalls: [noteCall] },
+			],
+			reportHistory: [
+				{ version: 1, text: "REPORT_ONE", timestamp: 20, toolCalls: [reportCall] },
+			],
+		});
+
+		expect(markdown).toContain("(Minutes writer)");
+		expect(markdown).toContain("— tools: read, grep");
+		expect(markdown).toContain("## Writer tools");
+		expect(markdown).toContain("### Notes · round 1");
+		expect(markdown).toContain("### Report v1");
+		expect(markdown).toContain("NOTE_OUTPUT");
+		expect(markdown).toContain("REPORT_OUTPUT");
+		expect(markdown.indexOf("### Notes · round 1")).toBeLessThan(markdown.indexOf("### Report v1"));
+	});
+
+	test("matches the writer tools export golden", async () => {
+		const markdown = buildSessionMarkdown({
+			...input,
+			config: {
+				...input.config,
+				mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read"] },
+			},
+			notesHistory: [
+				{
+					round: 1,
+					text: "NOTES_ONE",
+					timestamp: 10,
+					toolCalls: [
+						{
+							id: "writer-note",
+							name: "read",
+							input: { path: "notes.md" },
+							output: "NOTE_OUTPUT",
+							startedAt: 1,
+							endedAt: 2,
+						},
+					],
+				},
+			],
+			reportHistory: [
+				{
+					version: 1,
+					text: "REPORT_ONE",
+					timestamp: 20,
+					toolCalls: [
+						{
+							id: "writer-report",
+							name: "grep",
+							input: { pattern: "TODO" },
+							output: "REPORT_OUTPUT",
+							startedAt: 3,
+							endedAt: 4,
+						},
+					],
+				},
+			],
+		});
+
+		await checkGolden("writer-tools-export.md", markdown);
 	});
 
 	test("includes grouped file history with agents and last change", () => {

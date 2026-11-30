@@ -51,6 +51,8 @@ export interface MomConfig {
 	systemPrompt?: string;
 	/** Prompt-library file (relative to the prompts dir) reloaded at each new session start. */
 	systemPromptFile?: string;
+	/** Enabled tool names; undefined/empty means no tools. */
+	tools?: string[];
 }
 
 export interface HarnessSettings {
@@ -135,6 +137,8 @@ export interface ReportVersion {
 	timestamp: number;
 	/** Reviewer whose feedback produced this revision. */
 	after?: string;
+	/** Writer tool calls used to produce this report version. */
+	toolCalls?: ToolCallRecord[];
 }
 
 /** Crash-safe snapshot of an in-progress session. */
@@ -148,7 +152,7 @@ export interface PersistedSessionState {
 	round: number;
 	messages: TranscriptMessage[];
 	notes: string;
-	notesHistory: Array<{ round: number; text: string; timestamp?: number }>;
+	notesHistory: Array<{ round: number; text: string; timestamp?: number; toolCalls?: ToolCallRecord[] }>;
 	report: string;
 	reportVersion: number;
 	reportHistory: ReportVersion[];

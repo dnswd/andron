@@ -252,7 +252,10 @@ export class SetupScreen implements Component {
 			thinking: "off",
 			systemPrompt: current?.systemPrompt ?? "",
 			systemPromptFile: current?.systemPromptFile ?? "",
-			tools: [],
+			tools: filterToolNames(
+				current?.tools,
+				this.#availableTools.map((tool) => tool.name),
+			),
 		};
 		this.#overlay = new AgentForm(
 			this.#ui,
@@ -262,12 +265,14 @@ export class SetupScreen implements Component {
 			true,
 			draft,
 			(saved) => {
+				const tools = saved.tools.length > 0 ? saved.tools : undefined;
 				this.#config.mom = {
 					name: saved.name,
 					provider: saved.provider,
 					modelId: saved.modelId,
 					systemPrompt: saved.systemPrompt || undefined,
 					systemPromptFile: saved.systemPromptFile || undefined,
+					...(tools ? { tools } : {}),
 				};
 				this.#overlay = null;
 				this.#callbacks.onConfigChanged();
@@ -326,7 +331,7 @@ export class SetupScreen implements Component {
 				: "";
 			lines.push(
 				fit(
-					`  ${theme.fg("success", mom.name)}${custom} ${theme.fg("muted", `${mom.provider}/${mom.modelId}`)} ${theme.fg("dim", "· no thinking")}`,
+					`  ${theme.fg("success", mom.name)}${custom} ${theme.fg("muted", `${mom.provider}/${mom.modelId}`)} ${theme.fg("dim", `· no thinking · tools: ${mom.tools?.length ? mom.tools.join(", ") : "none"}`)}`,
 					width,
 				),
 			);

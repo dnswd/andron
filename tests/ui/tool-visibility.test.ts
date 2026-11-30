@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
 	DEFAULT_SPINNER_INTERVAL_MS,
@@ -221,6 +222,113 @@ describe("tool visibility", () => {
 
 		expect(text).toContain("⚙ read · running…");
 		expect(text).toContain("waiting for result…");
+	});
+
+	test("writer log shows recorded tool calls", async () => {
+		const engine = makeEngine();
+		engine.notesHistory.push({
+			round: 1,
+			text: "NOTES_WITH_TOOL",
+			timestamp: T0 + 1_000,
+			toolCalls: [
+				{
+					id: "note-tool",
+					name: "read",
+					input: { path: "notes.md" },
+					output: "NOTE_TOOL_OUTPUT",
+					startedAt: T0 + 900,
+					endedAt: T0 + 1_000,
+				},
+			],
+		});
+		engine.reportHistory.push({
+			version: 1,
+			text: "REPORT_WITH_TOOL",
+			timestamp: T0 + 2_000,
+			toolCalls: [
+				{
+					id: "report-tool",
+					name: "read",
+					input: { path: "report.md" },
+					output: "REPORT_TOOL_OUTPUT",
+					startedAt: T0 + 1_900,
+					endedAt: T0 + 2_000,
+				},
+			],
+		});
+		engine.current = { participantId: "mom", kind: "notes" };
+		const { screen } = makeFixture(engine);
+		screen.handleInput("\x14");
+		engine.current = null;
+		engine.phase = "stopped";
+		const rendered = screen.render(WIDTH);
+		const text = plain(rendered);
+
+		expect(text).toContain("NOTE_TOOL_OUTPUT");
+		expect(text).toContain("REPORT_TOOL_OUTPUT");
+		expect(text).toContain("notes.md");
+		expect(text).toContain("report.md");
+		await checkGolden("writer-log-tools", rendered);
+	});
+
+	test("ctrl+s export includes writer tools and history", async () => {
+		const topic = `Writer export ${randomUUID()}`;
+		const base = config();
+		const sessionConfig: SessionConfig = {
+			...base,
+			topic,
+			mom: base.mom ? { ...base.mom, tools: ["read"] } : null,
+		};
+		const engine = new DiscussionEngine(sessionConfig, runner);
+		engine.phase = "stopped";
+		engine.round = 2;
+		engine.startedAt = T0;
+		engine.endedAt = T0 + 1_000;
+		engine.notes = "NOTES";
+		engine.report = "REPORT";
+		engine.reportVersion = 1;
+		const toolCall = {
+			id: "export-writer-tool",
+			name: "read",
+			input: { path: "writer.md" },
+			output: "WRITER_EXPORT_OUTPUT",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		engine.notesHistory.push({ round: 1, text: "NOTES", timestamp: T0 + 1, toolCalls: [toolCall] });
+		engine.reportHistory.push({ version: 1, text: "REPORT", timestamp: T0 + 2, toolCalls: [toolCall] });
+		const screen = new DiscussionScreen(new FakeTui() as unknown as TUI, engine, sessionConfig, {
+			onReturnToSetup: () => {},
+			onQuit: () => {},
+		});
+		const slug = topic
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, "-")
+			.replace(/^-+|-+$/g, "")
+			.slice(0, 40);
+		const prefix = `andron-${slug}-`;
+		let path: string | undefined;
+		try {
+			screen.handleInput("\x13");
+			const deadline = Date.now() + 2_000;
+			while (Date.now() < deadline) {
+				const files = await readdir(process.cwd());
+				const found = files.find((file) => file.startsWith(prefix) && file.endsWith(".md"));
+				if (found) {
+					path = join(process.cwd(), found);
+					break;
+				}
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+			if (!path) throw new Error("export file was not written");
+			const markdown = await readFile(path, "utf8");
+			expect(markdown).toContain("## Writer tools");
+			expect(markdown).toContain("tools: read");
+			expect(markdown).toContain("WRITER_EXPORT_OUTPUT");
+		} finally {
+			screen.dispose();
+			if (path) await rm(path, { force: true });
+		}
 	});
 
 	test("details overlay shows enabled tools", async () => {

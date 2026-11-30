@@ -1,5 +1,6 @@
 import { getMarkdownTheme, Markdown, theme, truncateToWidth, wrapTextWithAnsi } from "@oh-my-pi/pi-tui";
 import type { DiscussionEngine } from "../../core/engine.ts";
+import type { ToolCallRecord } from "../../core/tools.ts";
 import { MESSAGE_KIND_LABELS, type ParticipantConfig } from "../../core/types.ts";
 import { spinnerGlyph } from "../components/chrome.ts";
 import { logToolCallLines } from "./tool-call.ts";
@@ -38,9 +39,14 @@ export function participantLogLines(engine: DiscussionEngine, participant: Parti
 
 /** Minutes writer history: every notes update and every report draft/revision. */
 export function momLogLines(engine: DiscussionEngine, width: number): string[] {
-	const entries: Array<{ at: number; label: string; text: string }> = [];
+	const entries: Array<{ at: number; label: string; text: string; toolCalls?: ToolCallRecord[] }> = [];
 	for (const note of engine.notesHistory) {
-		entries.push({ at: note.timestamp ?? 0, label: `notes · round ${note.round}`, text: note.text });
+		entries.push({
+			at: note.timestamp ?? 0,
+			label: `notes · round ${note.round}`,
+			text: note.text,
+			...(note.toolCalls?.length ? { toolCalls: note.toolCalls } : {}),
+		});
 	}
 	if (entries.length === 0 && engine.notes) {
 		entries.push({ at: engine.startedAt, label: `notes · round ${Math.max(1, engine.round)}`, text: engine.notes });
@@ -50,6 +56,7 @@ export function momLogLines(engine: DiscussionEngine, width: number): string[] {
 			at: report.timestamp,
 			label: `report v${report.version}${report.after ? ` · after ${report.after}` : ""}`,
 			text: report.text,
+			...(report.toolCalls?.length ? { toolCalls: report.toolCalls } : {}),
 		});
 	}
 	if (engine.reportHistory.length === 0 && engine.report) {
@@ -61,6 +68,7 @@ export function momLogLines(engine: DiscussionEngine, width: number): string[] {
 		lines.push(truncateToWidth(`${theme.fg("thinkingText", "✻")} ${theme.fg("muted", entry.label)}`, width));
 		const markdown = new Markdown(entry.text, 2, 0, getMarkdownTheme()).render(width);
 		lines.push(...markdown.map((line) => truncateToWidth(line, width)));
+		for (const call of entry.toolCalls ?? []) lines.push(...logToolCallLines(call, width));
 		lines.push("");
 	}
 	return lines;

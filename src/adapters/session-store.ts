@@ -133,12 +133,16 @@ function sanitizeMom(value: unknown): MomConfig | null | undefined {
 	if (typeof name !== "string" || typeof provider !== "string" || typeof modelId !== "string") return undefined;
 	if (systemPrompt !== undefined && typeof systemPrompt !== "string") return undefined;
 	if (systemPromptFile !== undefined && typeof systemPromptFile !== "string") return undefined;
+	const tools = normalizeToolNames(
+		Array.isArray(value.tools) ? value.tools.filter((entry) => typeof entry === "string") : value.tools,
+	);
 	return {
 		name,
 		provider,
 		modelId,
 		...(typeof systemPrompt === "string" ? { systemPrompt } : {}),
 		...(typeof systemPromptFile === "string" ? { systemPromptFile } : {}),
+		...(tools && tools.length > 0 ? { tools } : {}),
 	};
 }
 
@@ -256,7 +260,18 @@ function sanitizeNotesHistory(value: unknown): PersistedSessionState["notesHisto
 		const { round, text, timestamp } = entry;
 		if (!isFiniteNumber(round) || typeof text !== "string") return null;
 		if (timestamp !== undefined && !isFiniteNumber(timestamp)) return null;
-		history.push({ round, text, ...(isFiniteNumber(timestamp) ? { timestamp } : {}) });
+		let toolCalls: ToolCallRecord[] | undefined;
+		if (entry.toolCalls !== undefined) {
+			const parsed = sanitizeToolCalls(entry.toolCalls);
+			if (!parsed) return null;
+			toolCalls = parsed;
+		}
+		history.push({
+			round,
+			text,
+			...(isFiniteNumber(timestamp) ? { timestamp } : {}),
+			...(toolCalls ? { toolCalls } : {}),
+		});
 	}
 	return history;
 }
@@ -269,7 +284,19 @@ function sanitizeReportHistory(value: unknown): ReportVersion[] | null {
 		const { version, text, timestamp, after } = entry;
 		if (!isFiniteNumber(version) || typeof text !== "string" || !isFiniteNumber(timestamp)) return null;
 		if (after !== undefined && typeof after !== "string") return null;
-		history.push({ version, text, timestamp, ...(typeof after === "string" ? { after } : {}) });
+		let toolCalls: ToolCallRecord[] | undefined;
+		if (entry.toolCalls !== undefined) {
+			const parsed = sanitizeToolCalls(entry.toolCalls);
+			if (!parsed) return null;
+			toolCalls = parsed;
+		}
+		history.push({
+			version,
+			text,
+			timestamp,
+			...(typeof after === "string" ? { after } : {}),
+			...(toolCalls ? { toolCalls } : {}),
+		});
 	}
 	return history;
 }

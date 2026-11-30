@@ -45,7 +45,7 @@ SETTINGS
 ↑↓ select · enter/e edit · a add · d delete · m minutes · t topic · s settings · r run · q quit
 ```
 
-`a` / `e` open a participant form (name, model picker with fuzzy filter, thinking level, system prompt). The thinking selector exposes only the model's supported ladder; the effective level is clamped for display and before every request, and saving the participant form normalizes the stored level. `m` assigns the Minutes writer (thinking is forced off). `t` opens a multi-line topic editor. `s` edits round caps, report-pass caps, steering behavior, and per-turn output cap.
+`a` / `e` open a participant form (name, model picker with fuzzy filter, thinking level, tools, system prompt). The thinking selector exposes only the model's supported ladder; the effective level is clamped for display and before every request, and saving the participant form normalizes the stored level. `m` assigns the Minutes writer (thinking is forced off; its form exposes the same tools picker, defaulting to none). `t` opens a multi-line topic editor. `s` edits round caps, report-pass caps, steering behavior, and per-turn output cap.
 
 In the topic editor, typing `@` opens an inline completion popup anchored in the editor; keep typing to filter the workspace file list in place (it ignores `node_modules`, `.git`, build dirs, and hidden files). `↑↓` / `tab` / `enter` accept and insert `@path` (quoted when the path contains spaces), and `esc` dismisses the popup without changing the buffer. The editor soft-wraps long lines, keeps the caret visible, and accepts bracketed paste with line breaks preserved. `ctrl+o` opens the current buffer in `$VISUAL` / `$EDITOR` (a missing editor shows a warning; cancelling leaves the buffer unchanged), `ctrl+s` saves, and `esc` cancels. Mentions are resolved when a **new** session starts: file contents are appended to every prompt as `<file path="…">` blocks under `REFERENCED FILES`, while the topic itself stays clean. Limits: 64 KiB per file, 256 KiB total, text only, workspace-relative; absolute paths, traversal, binaries, or a missing path-looking mention block the start with a setup error. Mentioned files are captured in the session snapshot, so a resumed session does not re-read them.
 
@@ -106,7 +106,7 @@ Mouse capture is enabled so the wheel can scroll during a streaming turn. That c
 
 ### Tools
 
-Tools are opt-in per participant in the setup tool picker; participants start with **no tools**, and the Minutes writer is always tool-less. The build exposes `read`, `grep`, and `glob` (read-only), `edit` and `write` (mutating, workspace-confined), `shell` (`host` risk, disabled unless explicitly enabled for a participant), and — only when a CDP endpoint is configured — `browser` (`network` risk).
+Tools are opt-in per speaker in the setup tool picker; participants and the Minutes writer start with **no tools**, and each can be granted a subset explicitly. Unavailable configured tool names are dropped when a request is built. The build exposes `read`, `grep`, and `glob` (read-only), `edit` and `write` (mutating, workspace-confined), `shell` (`host` risk, disabled unless explicitly enabled), and — only when a CDP endpoint is configured — `browser` (`network` risk).
 
 `shell` runs commands with `/bin/sh -c` on the host, in the session workspace, non-interactively and without a TTY. It inherits the user's environment and is **not sandboxed**: commands can read or modify anything the user can, and prompt injection from the topic, attachments, another agent, or a command's own output can induce execution. Enable it only for agents you trust with host access.
 
@@ -128,7 +128,7 @@ Typing in the composer appends a `USER STEERING` message to the public transcrip
 
 - a participant's log shows every turn that speaker produced, with the reasoning summary and the complete public reply/review, in order;
 - `←→` switches speakers, including the Minutes writer;
-- the Minutes writer's log shows every notes update per round and every report draft/revision (`v1`, `v2 · after Pragmatist`, …), not just the latest report;
+- the Minutes writer's log shows every notes update per round and every report draft/revision (`v1`, `v2 · after Pragmatist`, …), not just the latest report, including any tool calls used for that writer turn;
 - if the selected speaker is currently generating, the live reasoning/text stream appears at the tail of their log.
 
 The log is user-facing only. Reasoning is stored on the message for the UI and Markdown export; prompt builders serialize `content` only, so no participant, the Minutes writer, or report reviewer ever receives another agent's reasoning. A message's `thinking` is never included in `renderTranscript()`.
@@ -215,7 +215,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for layering rules, seams, an
 Defaults live at `~/.andron/config.json` and are rewritten on every setup change:
 
 - participants (name, provider/model, thinking level, creation order);
-- Minutes writer (name, provider/model; thinking always off);
+- Minutes writer (name, provider/model; thinking always off; optional tool allowlist, default none);
 - topic;
 - round cap, report-pass cap, steering behavior, per-turn output cap.
 

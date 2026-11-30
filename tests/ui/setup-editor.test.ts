@@ -146,7 +146,12 @@ function makeOverlay(
 
 function makeForm(
 	files: readonly string[],
-	options: { tools?: string[]; mom?: boolean; availableTools?: readonly ToolCatalogEntry[] } = {},
+	options: {
+		tools?: string[];
+		mom?: boolean;
+		availableTools?: readonly ToolCatalogEntry[];
+		catalog?: Catalog;
+	} = {},
 ): { form: AgentForm; fake: FakeTui; drafts: ParticipantDraft[] } {
 	const fake = new FakeTui();
 	const drafts: ParticipantDraft[] = [];
@@ -167,7 +172,8 @@ function makeForm(
 	};
 	const form = new AgentForm(
 		fake as unknown as TUI,
-		{ registry: { find: () => undefined, getAll: () => [] }, options: [] } as unknown as Catalog,
+		options.catalog ??
+			({ registry: { find: () => undefined, getAll: () => [] }, options: [] } as unknown as Catalog),
 		promptLibrary,
 		options.availableTools ?? TOOL_CATALOG,
 		options.mom ?? false,
@@ -180,6 +186,11 @@ function makeForm(
 
 function focusToolsField(form: { handleInput(data: string): void }): void {
 	form.handleInput("\t");
+	form.handleInput("\t");
+	form.handleInput("\t");
+}
+
+function focusWriterToolsField(form: { handleInput(data: string): void }): void {
 	form.handleInput("\t");
 	form.handleInput("\t");
 }
@@ -575,11 +586,52 @@ describe("Participant tools", () => {
 		expect(drafts[0]?.tools).toEqual(["read"]);
 	});
 
-	test("the Minutes writer has no tools field", () => {
-		const { form } = makeForm([], { mom: true });
+	test("the Minutes writer has a tools field and can enable tools", async () => {
+		const { form, drafts } = makeForm([], { mom: true });
+		const initial = plain(form.render(WIDTH));
+		expect(initial).toContain("MINUTES WRITER");
+		expect(initial).toContain("Tools");
+		expect(initial).toContain("none");
+
+		focusWriterToolsField(form);
+		const field = form.render(WIDTH);
+		expect(plain(field)).toContain("▸ Tools");
+		await checkGolden("writer-tools-field", field);
+
+		form.handleInput("\r");
+		const selector = form.render(WIDTH);
+		expect(plain(selector)).toContain("TOOLS");
+		expect(plain(selector)).toContain("[ ] read");
+		await checkGolden("writer-tools-selector", selector);
+
+		form.handleInput(" ");
+		form.handleInput("\r");
+		form.handleInput("\x13");
+		expect(drafts[0]?.tools).toEqual(["read"]);
+	});
+
+	test("selecting a writer model advances to the tools field", () => {
+		const catalog = {
+			registry: { find: () => undefined, getAll: () => [] },
+			options: [
+				{
+					key: "fixture/model-1",
+					provider: "fixture",
+					id: "model-1",
+					name: "Model",
+					contextWindow: null,
+					maxTokens: null,
+				},
+			],
+		} as unknown as Catalog;
+		const { form } = makeForm([], { mom: true, catalog });
+		form.handleInput("\t");
+		form.handleInput("\r");
+		expect(plain(form.render(WIDTH))).toContain("SELECT MODEL");
+		form.handleInput("\r");
 		const rendered = plain(form.render(WIDTH));
 		expect(rendered).toContain("MINUTES WRITER");
-		expect(rendered).not.toContain("Tools");
+		expect(rendered).toContain("▸ Tools");
 	});
 
 	test("the setup screen passes its catalog into the participant form", () => {
@@ -653,7 +705,7 @@ describe("Participant tools", () => {
 		expect(config.participants[0]).not.toHaveProperty("tools");
 	});
 
-	test("opening and saving the writer leaves it tool-less", () => {
+	test("opening and saving the writer defaults to no tools", () => {
 		const config: SessionConfig = {
 			topic: "TOPIC",
 			participants: [],
@@ -664,10 +716,42 @@ describe("Participant tools", () => {
 		setup.handleInput("m");
 		const writerForm = plain(setup.render(WIDTH));
 		expect(writerForm).toContain("MINUTES WRITER");
-		expect(writerForm).not.toContain("Tools");
+		expect(writerForm).toContain("Tools");
+		expect(writerForm).toContain("none");
 		setup.handleInput("\x13");
 		expect(config.mom).toBeDefined();
 		expect(config.mom).not.toHaveProperty("tools");
+	});
+
+	test("setup summary shows the writer tools policy", () => {
+		const config: SessionConfig = {
+			topic: "TOPIC",
+			participants: [],
+			mom: { name: "Minutes", provider: "fixture", modelId: "model-1", tools: ["read"] },
+			settings: { ...DEFAULT_SETTINGS },
+		};
+		const { setup } = makeSetup(config);
+		const rendered = plain(setup.render(WIDTH));
+
+		expect(rendered).toContain("tools: read");
+	});
+
+	test("editing the writer preserves its configured tools", () => {
+		const config: SessionConfig = {
+			topic: "TOPIC",
+			participants: [],
+			mom: { name: "Minutes", provider: "fixture", modelId: "model-1", tools: ["read"] },
+			settings: { ...DEFAULT_SETTINGS },
+		};
+		const { setup } = makeSetup(config);
+		setup.handleInput("m");
+		expect(plain(setup.render(WIDTH))).toContain("read");
+		focusWriterToolsField(setup);
+		setup.handleInput("\r");
+		expect(plain(setup.render(WIDTH))).toContain("[x] read");
+		setup.handleInput("\r");
+		setup.handleInput("\x13");
+		expect(config.mom?.tools).toEqual(["read"]);
 	});
 });
 

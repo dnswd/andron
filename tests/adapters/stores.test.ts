@@ -236,9 +236,23 @@ const REJECTION_SCENES: RejectionScene[] = [
 		name: "notes history with non-number timestamp",
 		damage: (raw) => { raw.notesHistory = [{ round: 1, text: "n", timestamp: "now" }]; },
 	},
+	{
+		name: "notes history with non-array tool calls",
+		damage: (raw) => { raw.notesHistory = [{ round: 1, text: "n", toolCalls: {} }]; },
+	},
+	{
+		name: "notes history with malformed tool call",
+		damage: (raw) => { raw.notesHistory = [{ round: 1, text: "n", toolCalls: [null] }]; },
+	},
 	{ name: "non-array report history", damage: (raw) => { raw.reportHistory = {}; } },
 	{ name: "malformed report history entry", damage: (raw) => { raw.reportHistory = [null]; } },
 	{ name: "report history without version", damage: (raw) => { raw.reportHistory = [{ text: "r", timestamp: 1 }]; } },
+	{
+		name: "report history with non-array tool calls",
+		damage: (raw) => {
+			raw.reportHistory = [{ version: 1, text: "r", timestamp: 1, toolCalls: {} }];
+		},
+	},
 	{
 		name: "report history with non-string after",
 		damage: (raw) => { raw.reportHistory = [{ version: 1, text: "r", timestamp: 1, after: 5 }]; },
@@ -513,7 +527,14 @@ describe("session store", () => {
 					},
 					{ id: "bob", name: "Bob", provider: "p", modelId: "m", thinking: "off", systemPromptFile: "bob.md" },
 				],
-				mom: { name: "Minutes", provider: "p", modelId: "m", systemPrompt: "Summarize", systemPromptFile: "mom.md" },
+				mom: {
+					name: "Minutes",
+					provider: "p",
+					modelId: "m",
+					systemPrompt: "Summarize",
+					systemPromptFile: "mom.md",
+					tools: ["read", "bash"],
+				},
 				settings: { maxRounds: 50, maxReportPasses: 20, steerBehavior: "queue", maxOutputTokens: 64000 },
 				attachments: [{ path: "notes.txt", content: "attached" }],
 			},
@@ -546,14 +567,35 @@ describe("session store", () => {
 			],
 			notes: "notes",
 			notesHistory: [
-				{ round: 1, text: "n1", timestamp: 4 },
+				{
+					round: 1,
+					text: "n1",
+					timestamp: 4,
+					toolCalls: [
+						{ id: "note-tool", name: "read", input: { path: "notes.md" }, output: "NOTE", startedAt: 3, endedAt: 4 },
+					],
+				},
 				{ round: 2, text: "n2" },
 			],
 			report: "report",
 			reportVersion: 1,
 			reportHistory: [
 				{ version: 1, text: "r1", timestamp: 5, after: "ada" },
-				{ version: 2, text: "r2", timestamp: 6 },
+				{
+					version: 2,
+					text: "r2",
+					timestamp: 6,
+					toolCalls: [
+						{
+							id: "report-tool",
+							name: "read",
+							input: { path: "report.md" },
+							output: "REPORT",
+							startedAt: 5,
+							endedAt: 6,
+						},
+					],
+				},
 			],
 			currentIndex: 1,
 			reviewIndex: 2,
@@ -603,6 +645,9 @@ describe("session store", () => {
 			deletions: 1,
 		});
 		expect(engine.config.participants[0]?.tools).toEqual(["read", "bash"]);
+		expect(engine.config.mom?.tools).toEqual(["read", "bash"]);
+		expect(engine.notesHistory[0]?.toolCalls?.[0]?.id).toBe("note-tool");
+		expect(engine.reportHistory[1]?.toolCalls?.[0]?.id).toBe("report-tool");
 		expect([...engine.approved]).toEqual(["ada"]);
 		expect(engine.runtime.get("ada")?.usage.total).toBe(3);
 		expect(engine.runtime.get("ada")?.error).toBe("warn");
@@ -636,6 +681,52 @@ describe("session store", () => {
 		expect(capped?.fileMutations).toHaveLength(200);
 		expect(capped?.fileMutations[0]?.path).toBe("src/file-5.ts");
 		expect(capped?.fileMutations.at(-1)?.path).toBe("src/file-204.ts");
+	});
+
+	test("sanitizes writer tools and writer tool-call history", async () => {
+		const home = await tempHome();
+		const store = createSessionStore(home);
+		store.save(session({ id: "anchor" }));
+		await store.flush();
+		const folder = await sessionFolder(home);
+		const toolCall = {
+			id: "writer-tool",
+			name: "read",
+			input: { path: "a.md" },
+			output: "DATA",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		const raw: Record<string, unknown> = {
+			...session({ id: "writer" }),
+			config: {
+				...session().config,
+				mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read", 7, "read", "bash"] },
+			},
+			notesHistory: [{ round: 1, text: "n", timestamp: 1, toolCalls: [toolCall] }],
+			reportHistory: [{ version: 1, text: "r", timestamp: 2, toolCalls: [toolCall] }],
+		};
+		await writeFile(join(folder, "writer.json"), JSON.stringify(raw));
+		const legacy: Record<string, unknown> = {
+			...session({ id: "legacy" }),
+			config: {
+				...session().config,
+				mom: { name: "Minutes", provider: "p", modelId: "m" },
+			},
+			notesHistory: [{ round: 1, text: "n" }],
+			reportHistory: [{ version: 1, text: "r", timestamp: 1 }],
+		};
+		await writeFile(join(folder, "legacy.json"), JSON.stringify(legacy));
+
+		const listed = await store.list("/tmp/project-a");
+		const writer = listed.find((entry) => entry.id === "writer");
+		const old = listed.find((entry) => entry.id === "legacy");
+		expect(writer?.config.mom?.tools).toEqual(["read", "bash"]);
+		expect(writer?.notesHistory[0]?.toolCalls?.[0]?.id).toBe("writer-tool");
+		expect(writer?.reportHistory[0]?.toolCalls?.[0]?.id).toBe("writer-tool");
+		expect(old?.config.mom).not.toHaveProperty("tools");
+		expect(old?.notesHistory[0]).not.toHaveProperty("toolCalls");
+		expect(old?.reportHistory[0]).not.toHaveProperty("toolCalls");
 	});
 
 	test("ignores snapshots that cannot be serialized", async () => {
@@ -703,7 +794,7 @@ describe("config store", () => {
 			participants: [
 				{ id: "a", name: "A", provider: "p", modelId: "m", thinking: "low", systemPromptFile: "ada.md" },
 			],
-			mom: { name: "M", provider: "p", modelId: "m", systemPromptFile: "../escape.md" },
+			mom: { name: "M", provider: "p", modelId: "m", systemPromptFile: "../escape.md", tools: ["read", "read"] },
 			settings: { maxRounds: 6, maxReportPasses: 4, steerBehavior: "interrupt", maxOutputTokens: 5000 },
 			lastTopic: "T",
 		});
@@ -711,6 +802,7 @@ describe("config store", () => {
 		const loaded = await store.load();
 		expect(loaded?.participants[0]?.systemPromptFile).toBe("ada.md");
 		expect(loaded?.mom?.systemPromptFile).toBeUndefined();
+		expect(loaded?.mom?.tools).toEqual(["read"]);
 		expect(loaded?.settings.maxReportPasses).toBe(4);
 		expect(loaded?.settings.maxOutputTokens).toBe(5000);
 	});
@@ -732,6 +824,34 @@ describe("config store", () => {
 
 		const loaded = await createConfigStore(home).load();
 		expect(loaded?.participants.map((participant) => participant.tools)).toEqual([undefined, ["read"]]);
+	});
+
+	test("sanitizes writer tools", async () => {
+		const home = await tempHome();
+		const tools = Array.from({ length: 20 }, (_, index) => `tool${index}`);
+		await writeFile(
+			join(home, "config.json"),
+			JSON.stringify({
+				participants: [],
+				mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read", 7, "read", "bash", ...tools] },
+				settings: {},
+				lastTopic: "T",
+			}),
+		);
+		const loaded = await createConfigStore(home).load();
+		expect(loaded?.mom?.tools).toEqual(["read", "bash", ...tools.slice(0, 14)]);
+
+		await writeFile(
+			join(home, "config.json"),
+			JSON.stringify({
+				participants: [],
+				mom: { name: "Minutes", provider: "p", modelId: "m", tools: "read" },
+				settings: {},
+				lastTopic: "T",
+			}),
+		);
+		const legacy = await createConfigStore(home).load();
+		expect(legacy?.mom).not.toHaveProperty("tools");
 	});
 
 	test("returns null for corrupt config", async () => {

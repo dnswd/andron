@@ -49,6 +49,9 @@ function sanitize(raw: unknown): StoredConfig | null {
 	if (typeof source.mom === "object" && source.mom !== null) {
 		const m = source.mom as Record<string, unknown>;
 		if (typeof m.name === "string" && typeof m.provider === "string" && typeof m.modelId === "string") {
+			const tools = normalizeToolNames(
+				Array.isArray(m.tools) ? m.tools.filter((value) => typeof value === "string") : m.tools,
+			);
 			mom = {
 				name: m.name,
 				provider: m.provider,
@@ -58,6 +61,7 @@ function sanitize(raw: unknown): StoredConfig | null {
 					typeof m.systemPromptFile === "string" && !/[/\\]/.test(m.systemPromptFile)
 						? m.systemPromptFile
 						: undefined,
+				...(tools && tools.length > 0 ? { tools } : {}),
 			};
 		}
 	}

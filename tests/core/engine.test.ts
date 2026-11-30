@@ -634,6 +634,198 @@ describe("DiscussionEngine", () => {
 		expect(engine.fileMutations.at(-1)?.path).toBe("src/file-204.ts");
 	});
 
+	test("passes writer tools and persists writer tool calls without file mutations", async () => {
+		const readTool: ToolSpec = {
+			name: "read",
+			description: "Read",
+			parameters: { type: "object", properties: { path: { type: "string" } } },
+			execute: async () => ({ content: "DATA" }),
+		};
+		const noteCall: ToolCallRecord = {
+			id: "writer-note",
+			name: "read",
+			input: { path: "notes.md" },
+			output: "NOTE_DATA",
+			startedAt: 1,
+			endedAt: 2,
+			mutations: [{ path: "writer-note.txt", tool: "edit", at: 2, additions: 1, deletions: 0 }],
+		};
+		const reportCall: ToolCallRecord = {
+			id: "writer-report",
+			name: "read",
+			input: { path: "report.md" },
+			output: "REPORT_DATA",
+			startedAt: 3,
+			endedAt: 4,
+		};
+		const revisionCall: ToolCallRecord = {
+			id: "writer-revision",
+			name: "read",
+			input: { path: "revision.md" },
+			output: "REVISION_DATA",
+			startedAt: 5,
+			endedAt: 6,
+		};
+		const runner = new ToolAwareRunner(
+			[
+				ok("ADA\n<QUORUM>TRUE</QUORUM>"),
+				ok("BOB\n<QUORUM>TRUE</QUORUM>"),
+				{
+					status: "ok",
+					text: "NOTES",
+					thinking: "",
+					usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+					toolCalls: [noteCall],
+				},
+				{
+					status: "ok",
+					text: "REPORT",
+					thinking: "",
+					usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+					toolCalls: [reportCall],
+				},
+				ok("fix please"),
+				{
+					status: "ok",
+					text: "REPORT V2",
+					thinking: "",
+					usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+					toolCalls: [revisionCall],
+				},
+			],
+			[readTool],
+		);
+		const engine = new DiscussionEngine(
+			config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read", "ghost"] } }),
+			runner,
+		);
+		engine.subscribe((event) => {
+			if (event.type === "message" && event.message.kind === "revision") engine.stop();
+		});
+
+		await engine.start();
+
+		const writerRequests = runner.requests.filter(
+			(request) => request.kind === "notes" || request.kind === "report" || request.kind === "revision",
+		);
+		expect(writerRequests.map((request) => request.kind)).toEqual(["notes", "report", "revision"]);
+		for (const request of writerRequests) {
+			expect(request.tools?.map((tool) => tool.name)).toEqual(["read"]);
+		}
+		expect(engine.notesHistory[0]?.toolCalls).toEqual([noteCall]);
+		expect(engine.reportHistory[0]?.toolCalls).toEqual([reportCall]);
+		expect(engine.reportHistory[1]?.toolCalls).toEqual([revisionCall]);
+		expect(engine.reportHistory[1]?.after).toBe("Ada");
+		expect(engine.fileMutations).toEqual([]);
+		expect(engine.messages.find((entry) => entry.authorId === "ada")?.toolCalls).toBeUndefined();
+		expect(engine.messages.find((entry) => entry.authorId === "bob")?.toolCalls).toBeUndefined();
+
+		const snapshot = engine.snapshot();
+		const restored = new DiscussionEngine(config(), new ScriptedRunner([]), snapshot);
+		expect(restored.notesHistory[0]?.toolCalls).toEqual([noteCall]);
+		expect(restored.reportHistory[0]?.toolCalls).toEqual([reportCall]);
+		expect(restored.reportHistory[1]?.toolCalls).toEqual([revisionCall]);
+	});
+
+	test("writer report failure preserves notes and records no report history", async () => {
+		const runner = new ToolAwareRunner(
+			[
+				ok("ADA\n<QUORUM>TRUE</QUORUM>"),
+				ok("BOB\n<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES"),
+				{ status: "error", error: "REPORT_DOWN" },
+			],
+			[
+				{
+					name: "read",
+					description: "Read",
+					parameters: { type: "object", properties: {} },
+					execute: async () => ({ content: "DATA" }),
+				},
+			],
+		);
+		const engine = new DiscussionEngine(
+			config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read"] } }),
+			runner,
+		);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("stopped");
+		expect(engine.notes).toBe("NOTES");
+		expect(engine.notesHistory).toHaveLength(1);
+		expect(engine.report).toBe("");
+		expect(engine.reportHistory).toEqual([]);
+		expect(engine.fileMutations).toEqual([]);
+		const writerRequests = runner.requests.filter(
+			(request) => request.kind === "notes" || request.kind === "report",
+		);
+		expect(writerRequests).toHaveLength(2);
+	});
+
+	test("writer notes failure preserves empty history and still drafts the report", async () => {
+		const runner = new ToolAwareRunner(
+			[
+				ok("ADA\n<QUORUM>TRUE</QUORUM>"),
+				ok("BOB\n<QUORUM>TRUE</QUORUM>"),
+				{ status: "error", error: "NOTES_DOWN" },
+				ok("REPORT"),
+			],
+			[],
+		);
+		const engine = new DiscussionEngine(
+			config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read"] } }),
+			runner,
+		);
+		engine.subscribe((event) => {
+			if (event.type === "report") engine.stop();
+		});
+
+		await engine.start();
+
+		expect(engine.notes).toBe("");
+		expect(engine.notesHistory).toEqual([]);
+		expect(engine.report).toBe("REPORT");
+		expect(engine.reportHistory).toHaveLength(1);
+	});
+
+	test("writer tools default to none and unavailable names are dropped", async () => {
+		const writers: Array<Partial<SessionConfig>> = [
+			{},
+			{ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["ghost"] } },
+		];
+		for (const overrides of writers) {
+			const runner = new ToolAwareRunner(
+				[
+					ok("ADA\n<QUORUM>TRUE</QUORUM>"),
+					ok("BOB\n<QUORUM>TRUE</QUORUM>"),
+					ok("NOTES"),
+					ok("REPORT"),
+				],
+				[
+					{
+						name: "read",
+						description: "Read",
+						parameters: { type: "object", properties: {} },
+						execute: async () => ({ content: "DATA" }),
+					},
+				],
+			);
+			const engine = new DiscussionEngine(config(overrides), runner);
+			engine.subscribe((event) => {
+				if (event.type === "report") engine.stop();
+			});
+
+			await engine.start();
+
+			const writerRequests = runner.requests.filter(
+				(request) => request.kind === "notes" || request.kind === "report",
+			);
+			expect(writerRequests).toHaveLength(2);
+			for (const request of writerRequests) expect(request.tools).toBeUndefined();
+		}
+	});
+
 	test("interleaves revisions and requires a clean approval pass", async () => {
 		const runner = new ScriptedRunner([
 			ok("<QUORUM>TRUE</QUORUM>"),

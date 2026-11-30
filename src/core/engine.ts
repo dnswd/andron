@@ -109,7 +109,7 @@ export class DiscussionEngine {
 	readonly cwd: string;
 	readonly runtime = new Map<string, ParticipantRuntime>();
 	readonly approved = new Set<string>();
-	readonly notesHistory: Array<{ round: number; text: string; timestamp?: number }> = [];
+	readonly notesHistory: Array<{ round: number; text: string; timestamp?: number; toolCalls?: ToolCallRecord[] }> = [];
 	readonly reportHistory: ReportVersion[] = [];
 	/** Successful participant file mutations, oldest first and bounded. */
 	readonly fileMutations: FileMutation[] = [];
@@ -538,13 +538,19 @@ export class DiscussionEngine {
 			system: pair.system,
 			prompt: pair.prompt,
 			maxTokens: this.config.settings.maxOutputTokens,
+			tools: this.#toolsFor(mom),
 		});
 		if (outcome.status === "aborted") return "aborted";
 		if (outcome.status === "error") {
 			this.#notice("warning", `${mom.name} could not update notes: ${outcome.error}`);
 		} else {
 			this.notes = outcome.text;
-			this.notesHistory.push({ round, text: outcome.text, timestamp: Date.now() });
+			this.notesHistory.push({
+				round,
+				text: outcome.text,
+				timestamp: Date.now(),
+				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
+			});
 			this.#consecutiveErrors = 0;
 			this.#accumulate(this.momUsage, outcome.usage);
 			this.#emit({ type: "notes", text: this.notes });
@@ -585,13 +591,19 @@ export class DiscussionEngine {
 			system: pair.system,
 			prompt: pair.prompt,
 			maxTokens: Math.max(this.config.settings.maxOutputTokens, 8192),
+			tools: this.#toolsFor(mom),
 		});
 		if (outcome.status === "aborted") return "aborted";
 		if (outcome.status === "error") throw new Error(`Minutes writer failed to draft the report: ${outcome.error}`);
 		this.report = outcome.text;
 		this.reportVersion = 1;
 		this.#accumulate(this.momUsage, outcome.usage);
-		this.reportHistory.push({ version: 1, text: outcome.text, timestamp: Date.now() });
+		this.reportHistory.push({
+			version: 1,
+			text: outcome.text,
+			timestamp: Date.now(),
+			...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
+		});
 		this.#pendingReportDraft = false;
 		this.#reviewIndex = 0;
 		this.#pass = 0;
@@ -733,6 +745,7 @@ export class DiscussionEngine {
 			system: pair.system,
 			prompt: pair.prompt,
 			maxTokens: Math.max(this.config.settings.maxOutputTokens, 8192),
+			tools: this.#toolsFor(mom),
 		});
 		if (outcome.status === "aborted") return "aborted";
 		if (outcome.status === "error") {
@@ -766,6 +779,7 @@ export class DiscussionEngine {
 				text: outcome.text,
 				timestamp: Date.now(),
 				after: pending.reviewerName,
+				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
 			});
 			this.approved.clear();
 			for (const runtime of this.runtime.values()) runtime.approved = false;
@@ -845,8 +859,8 @@ export class DiscussionEngine {
 		}
 	}
 
-	#toolsFor(participant: ParticipantConfig): readonly ToolSpec[] | undefined {
-		const names = participant.tools ?? [];
+	#toolsFor(owner: { tools?: readonly string[] }): readonly ToolSpec[] | undefined {
+		const names = owner.tools ?? [];
 		if (names.length === 0) return undefined;
 		const tools = this.#turnRunner.getTools?.(names) ?? [];
 		return tools.length > 0 ? tools : undefined;

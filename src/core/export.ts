@@ -1,8 +1,9 @@
 import { toolDurationLabel, toolInputDetail, toolOutputPreview, toolStatus } from "./tool-preview.ts";
-import type { FileMutation } from "./tools.ts";
+import type { FileMutation, ToolCallRecord } from "./tools.ts";
 import {
 	MESSAGE_KIND_LABELS,
 	type Phase,
+	type ReportVersion,
 	type SessionConfig,
 	type TranscriptMessage,
 	type UsageTotals,
@@ -17,6 +18,8 @@ export interface SessionExport {
 	messages: readonly TranscriptMessage[];
 	notes: string;
 	report: string;
+	notesHistory?: readonly { round: number; text: string; timestamp?: number; toolCalls?: ToolCallRecord[] }[];
+	reportHistory?: readonly ReportVersion[];
 	fileMutations?: readonly FileMutation[];
 	runtime?: ReadonlyMap<string, { quorum: boolean | null; approved: boolean; usage?: UsageTotals }>;
 	momUsage?: UsageTotals;
@@ -44,6 +47,21 @@ function duration(ms: number): string {
 	return hours > 0 ? `${hours}:${clock}` : clock;
 }
 
+function toolCallLines(call: ToolCallRecord): string[] {
+	const lines: string[] = [];
+	const duration = toolDurationLabel(call);
+	const status = toolStatus(call);
+	lines.push(`- \`${call.name}\` · ${status}${duration ? ` · ${duration}` : ""} · args: \`${toolInputDetail(call.input, 500)}\``);
+	for (const mutation of call.mutations ?? []) {
+		lines.push(`  - file: ${mutation.path} (+${mutation.additions}/−${mutation.deletions})`);
+	}
+	const body = call.error ?? call.output;
+	if (body) {
+		lines.push("", `  ${call.error ? "error" : "output"}:`, "", "```text", toolOutputPreview(body, 6, 800), "```");
+	}
+	return lines;
+}
+
 /** User-facing Markdown export. Reasoning is included only in this artifact. */
 export function buildSessionMarkdown(input: SessionExport): string {
 	const lines: string[] = [];
@@ -65,7 +83,7 @@ export function buildSessionMarkdown(input: SessionExport): string {
 	}
 	if (input.config.mom) {
 		lines.push(
-			`- ${input.config.mom.name} — ${input.config.mom.provider}/${input.config.mom.modelId} (Minutes writer)${usageSuffix(input.momUsage)} — tools: none`,
+			`- ${input.config.mom.name} — ${input.config.mom.provider}/${input.config.mom.modelId} (Minutes writer)${usageSuffix(input.momUsage)} — tools: ${input.config.mom.tools?.length ? input.config.mom.tools.join(", ") : "none"}`,
 		);
 	}
 	if (input.fileMutations?.length) {
@@ -116,20 +134,7 @@ export function buildSessionMarkdown(input: SessionExport): string {
 		}
 		if (message.toolCalls?.length) {
 			lines.push("**Tool calls**", "");
-			for (const call of message.toolCalls) {
-				const duration = toolDurationLabel(call);
-				const status = toolStatus(call);
-				lines.push(
-					`- \`${call.name}\` · ${status}${duration ? ` · ${duration}` : ""} · args: \`${toolInputDetail(call.input, 500)}\``,
-				);
-				for (const mutation of call.mutations ?? []) {
-					lines.push(`  - file: ${mutation.path} (+${mutation.additions}/−${mutation.deletions})`);
-				}
-				const body = call.error ?? call.output;
-				if (body) {
-					lines.push("", `  ${call.error ? "error" : "output"}:`, "", "```text", toolOutputPreview(body, 6, 800), "```");
-				}
-			}
+			for (const call of message.toolCalls) lines.push(...toolCallLines(call));
 			lines.push("");
 		}
 		lines.push(message.content);
@@ -139,6 +144,28 @@ export function buildSessionMarkdown(input: SessionExport): string {
 	}
 	if (input.report) {
 		lines.push("", `## Final Report (v${input.reportVersion})`, "", input.report);
+	}
+	const writerEntries: Array<{ at: number; label: string; toolCalls: ToolCallRecord[] }> = [];
+	for (const note of input.notesHistory ?? []) {
+		if (note.toolCalls?.length) {
+			writerEntries.push({ at: note.timestamp ?? 0, label: `Notes · round ${note.round}`, toolCalls: note.toolCalls });
+		}
+	}
+	for (const report of input.reportHistory ?? []) {
+		if (report.toolCalls?.length) {
+			writerEntries.push({
+				at: report.timestamp,
+				label: `Report v${report.version}${report.after ? ` · after ${report.after}` : ""}`,
+				toolCalls: report.toolCalls,
+			});
+		}
+	}
+	if (writerEntries.length > 0) {
+		lines.push("", "## Writer tools");
+		for (const entry of writerEntries.sort((left, right) => left.at - right.at)) {
+			lines.push("", `### ${entry.label}`, "");
+			for (const call of entry.toolCalls) lines.push(...toolCallLines(call));
+		}
 	}
 	return `${lines.join("\n")}\n`;
 }

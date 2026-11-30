@@ -499,6 +499,8 @@ export class DiscussionScreen implements Component {
 			messages: engine.messages,
 			notes: engine.notes,
 			report: engine.report,
+			notesHistory: engine.notesHistory,
+			reportHistory: engine.reportHistory,
 			fileMutations: engine.fileMutations,
 			runtime: engine.runtime,
 			momUsage: engine.momUsage,
