@@ -105,6 +105,10 @@ interface RejectionScene {
 const REJECTION_SCENES: RejectionScene[] = [
 	{ name: "wrong version", damage: (raw) => { raw.version = 2; } },
 	{ name: "unknown phase", damage: (raw) => { raw.phase = "bogus"; } },
+	{ name: "omitted runtime", damage: (raw) => { delete raw.runtime; } },
+	{ name: "omitted approved", damage: (raw) => { delete raw.approved; } },
+	{ name: "omitted notesHistory", damage: (raw) => { delete raw.notesHistory; } },
+	{ name: "omitted reportHistory", damage: (raw) => { delete raw.reportHistory; } },
 	{ name: "non-object config", damage: (raw) => { raw.config = null; } },
 	{ name: "non-string topic", damage: (raw) => { configOf(raw).topic = 7; } },
 	{ name: "non-array participants", damage: (raw) => { configOf(raw).participants = {}; } },
