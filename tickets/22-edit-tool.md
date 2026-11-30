@@ -3,7 +3,8 @@
 - **Severity:** High
 - **Priority:** P1
 - **Type:** Feature (mutating)
-- **Status:** Blocked — depends on 18, 20
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `5a9fe29`
 - **Area:** new `src/adapters/tools/edit.ts`, `src/adapters/tools/write.ts`, policy in 18/20
 - **Source:** "edit tool (ala oh-my-pi)"
 - **Found:** 2026-11-30
@@ -69,3 +70,12 @@ Participants cannot modify files. The requested `edit` tool is the first mutatin
 - Blocked by 18 (loop) and 20 (permissions). Read tool (21) is useful for verifying.
 - Ticket 26 consumes the mutation journal; ticket 19 displays the call blocks.
 - Do not enable mutating tools by default. Prompt injection via topic/mentions is a real threat once writes are possible.
+
+## Resolution (2026-11-30)
+
+- Added confined, atomic `edit` and `write` specs: absolute/traversal/`.git`/symlink/realpath escapes are rejected, with size caps, UTF-8/binary handling, exact-match uniqueness and `replace_all`, tmp+fsync+rename at mode 0600, and a per-path queue.
+- Diffs are bounded (LCS only up to 4M cells); `FileMutation` records are agent-stamped, persisted, sanitized, and exported.
+- `App` registers `read`/`edit`/`write`, classifying the mutating tools with mutating risk.
+- Accepted low limits: a failed write can leave a `.tmp`; abort mid-write still commits; writes require an existing parent; no explicit `~/.andron` refusal; the sanitizer does not enforce non-negative integer counts or path confinement (display-only); 0600 replaces the original file mode.
+
+Verification: verifier PASS; `bun test` 369 pass / 0 fail; `bun run typecheck` clean; edit/core/pi-runner/session-store/export at 100.00% lines and functions; no `any`/new `as` in production changes.

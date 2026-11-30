@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P2
 - **Type:** Feature
-- **Status:** Blocked — depends on 18
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `7d18530`, `4c2ac17`
 - **Area:** new `src/adapters/tools/search.ts`, `src/adapters/topic-files.ts` (reuse walk/skip rules)
 - **Source:** "search tool (ala oh-my-pi)"
 - **Found:** 2026-11-30
@@ -63,3 +64,12 @@ Agents cannot search the workspace. The only file discovery today is the mention
 - Blocked by 18. Read-only; can ship alongside the read tool.
 - Performance: do not walk the entire repo in JS on every call when `rg` is present; cache nothing between turns to avoid stale results.
 - The user said "search tool"; this ticket intentionally covers both content and filename search because OMP exposes `grep` and `glob` separately.
+
+## Resolution (2026-11-30)
+
+- Added read-only `grep`/`glob` tools with workspace realpath confinement and a hidden/SKIP_DIRS-aware walker; explicit ignored roots are rejected (`4c2ac17`).
+- Caps: 200 global matches, 20 per file, 1 MB file size, 5k files, depth 12. Supports CRLF, literal, case, and glob filters; binary/invalid-UTF-8/large/unreadable files are skipped; abort and a 5s timeout are honoured.
+- `App` registers both tools.
+- Accepted low limits: an explicit direct file named like a SKIP_DIRS entry (e.g. `build`, `dist`) is over-rejected; `.env.example` directory-exception edge; glob filters match workspace-relative paths even with `path`; `.gitignore` is not honored (optional); JS regex backtracking can block (timeout only between lines/files).
+
+Verification: verifier PASS; `bun test` 369 pass / 0 fail; `bun run typecheck` clean; search at 100.00% lines and functions; no `any`/new `as` in production changes.
