@@ -1,14 +1,26 @@
-import { matchesKey, theme, type Component, type TUI } from "@oh-my-pi/pi-tui";
+import { matchesKey, theme, visibleWidth, type Component, type TUI } from "@oh-my-pi/pi-tui";
 import type { Catalog } from "../../adapters/catalog.ts";
 import { clampThinkingLevel, modelKey, supportedThinkingLevels } from "../../adapters/catalog.ts";
 import type { PromptLibrary } from "../../adapters/prompt-library.ts";
 import type { ThinkingLevel } from "../../core/types.ts";
-import { hintLine } from "../components/chrome.ts";
+import { fit, hintLine, padRight } from "../components/chrome.ts";
 import { modalFrame, modalInnerWidth } from "../components/modal.ts";
 import { LineEditorState } from "../components/text-input.ts";
 import { ModelPicker } from "./model-picker.ts";
 import { PromptFilePicker } from "./prompt-file-picker.ts";
 import { TextOverlay } from "./text-overlay.ts";
+
+function floatOver(base: readonly string[], panel: readonly string[], width: number, top: number): string[] {
+	const out = [...base];
+	const panelWidth = panel[0] ? visibleWidth(panel[0]) : 0;
+	const left = Math.max(0, Math.floor((width - panelWidth) / 2));
+	for (let index = 0; index < panel.length; index++) {
+		const row = top + index;
+		if (row < 0 || row >= out.length) continue;
+		out[row] = padRight(padRight(fit(out[row] ?? "", left), left) + (panel[index] ?? ""), width);
+	}
+	return out;
+}
 
 export interface ParticipantDraft {
 	name: string;
@@ -249,10 +261,17 @@ export class AgentForm implements Component {
 	}
 
 	render(width: number): readonly string[] {
-		if (this.#filePicker) return this.#filePicker.render(width);
 		if (this.#promptEditor) return this.#promptEditor.render(width);
 		if (this.#picker) return this.#picker.render(width);
 		const rows = Math.max(10, this.#ui.terminal.rows);
+		const base = this.#renderForm(width, rows);
+		if (!this.#filePicker) return base;
+		const panel = this.#filePicker.render(width);
+		const top = Math.max(1, Math.floor((rows - panel.length) / 2));
+		return floatOver(base, panel, width, top);
+	}
+
+	#renderForm(width: number, rows: number): string[] {
 		const inner = modalInnerWidth(width);
 		const lines: string[] = [];
 		const fieldWidth = Math.max(10, inner - 12);

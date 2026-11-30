@@ -1,0 +1,17 @@
+
+
+
+
+
+
+      ┌─ DISCUSSION TOPIC ───────────────────────────────────────────────────────────────────┐
+      │                                                                                      │
+      │ review @▏                                                                            │
+      │ ❯ docs/guide.md                                                                      │
+      │   docs/with space.md                                                                 │
+      │   src/adapters/topic-files.ts                                                        │
+      │   src/core/engine.ts                                                                 │
+      │   src/core/types.ts                                                                  │
+      │ 8 chars · 1 lines · paste keeps line breaks                                          │
+      │ @ file · enter newline · ctrl+o editor · ctrl+s save · esc cancel                    │
+      └──────────────────────────────────────────────────────────────────────────────────────┘

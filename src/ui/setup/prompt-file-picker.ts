@@ -1,7 +1,12 @@
 import { matchesKey, theme, type Component, type TUI } from "@oh-my-pi/pi-tui";
-import { hintLine } from "../components/chrome.ts";
-import { modalFrame, modalInnerWidth } from "../components/modal.ts";
+import { boxed, hintLine } from "../components/chrome.ts";
 
+const MAX_VISIBLE_FILES = 8;
+
+/**
+ * Prompt-library picker rendered as a floating panel. The participant form
+ * stays drawn underneath; this component only supplies the panel rows.
+ */
 export class PromptFilePicker implements Component {
 	#ui: TUI;
 	#dir: string;
@@ -46,7 +51,7 @@ export class PromptFilePicker implements Component {
 	}
 
 	render(width: number): readonly string[] {
-		const rows = Math.max(10, this.#ui.terminal.rows);
+		const panelWidth = Math.min(width, Math.max(24, Math.min(68, width - 4)));
 		const lines: string[] = [];
 		lines.push(theme.fg("dim", this.#dir));
 		lines.push("");
@@ -56,7 +61,7 @@ export class PromptFilePicker implements Component {
 			lines.push(theme.fg("dim", "Create .md or .txt files in the directory above,"));
 			lines.push(theme.fg("dim", "then reopen this picker."));
 		} else {
-			const visible = Math.max(3, Math.min(this.#files.length, rows - 12));
+			const visible = Math.max(3, Math.min(this.#files.length, MAX_VISIBLE_FILES));
 			const start = Math.max(0, Math.min(this.#selected - visible + 1, this.#files.length - visible));
 			for (let index = start; index < Math.min(this.#files.length, start + visible); index++) {
 				const file = this.#files[index];
@@ -66,8 +71,8 @@ export class PromptFilePicker implements Component {
 			}
 		}
 		lines.push("");
-		lines.push(hintLine(theme, [["↑↓", "select"], ["enter", "link"], ["esc", "cancel"]], modalInnerWidth(width)));
-		return modalFrame("LOAD PROMPT FILE", lines, width, rows);
+		lines.push(hintLine(theme, [["↑↓", "select"], ["enter", "link"], ["esc", "cancel"]], panelWidth - 4));
+		return boxed(theme, "LOAD PROMPT FILE", lines, panelWidth);
 	}
 
 	invalidate(): void {}

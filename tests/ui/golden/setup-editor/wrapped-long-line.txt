@@ -1,0 +1,17 @@
+
+
+
+
+
+
+
+      ┌─ DISCUSSION TOPIC ───────────────────────────────────────────────────────────────────┐
+      │                                                                                      │
+      │ Design a zero-downtime multi-region migration plan that keeps every writer           │
+      │ available while the schema evolves across regions; the operator must be able to      │
+      │ roll back at any point without losing a single acknowledged write, and the           │
+      │ rehearsal checklist needs to name the lag measurement, the fence token, and the      │
+      │ drain procedure explicitly.▏                                                         │
+      │ 337 chars · 1 lines · paste keeps line breaks                                        │
+      │ @ file · enter newline · ctrl+o editor · ctrl+s save · esc cancel                    │
+      └──────────────────────────────────────────────────────────────────────────────────────┘

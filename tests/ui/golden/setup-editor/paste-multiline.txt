@@ -1,0 +1,16 @@
+
+
+
+
+
+
+
+
+      ┌─ DISCUSSION TOPIC ───────────────────────────────────────────────────────────────────┐
+      │                                                                                      │
+      │ alpha                                                                                │
+      │ beta                                                                                 │
+      │ gamma▏                                                                               │
+      │ 16 chars · 3 lines · paste keeps line breaks                                         │
+      │ @ file · enter newline · ctrl+o editor · ctrl+s save · esc cancel                    │
+      └──────────────────────────────────────────────────────────────────────────────────────┘
