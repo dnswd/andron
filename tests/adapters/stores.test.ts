@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, mkdir, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createConfigStore } from "../../src/adapters/config-store.ts";
 import { createPromptLibrary } from "../../src/adapters/prompt-library.ts";
 import { createSessionStore } from "../../src/adapters/session-store.ts";
+import { DiscussionEngine } from "../../src/core/engine.ts";
+import { isRecord } from "../../src/core/guards.ts";
+import type { TurnRunner } from "../../src/core/turn-runner.ts";
 import { DEFAULT_SETTINGS, emptyUsage, type PersistedSessionState, type SessionConfig } from "../../src/core/types.ts";
 
 async function tempHome(): Promise<string> {
@@ -48,6 +51,161 @@ function session(overrides: Partial<PersistedSessionState> = {}): PersistedSessi
 		...overrides,
 	};
 }
+
+async function sessionFolder(home: string): Promise<string> {
+	const dir = join(home, "sessions");
+	const folder = (await readdir(dir))[0];
+	if (!folder) throw new Error("missing session folder");
+	return join(dir, folder);
+}
+
+function recordAt(value: unknown): Record<string, unknown> {
+	if (!isRecord(value)) throw new Error("expected an object");
+	return value;
+}
+
+function configOf(raw: Record<string, unknown>): Record<string, unknown> {
+	return recordAt(raw.config);
+}
+
+function settingsOf(raw: Record<string, unknown>): Record<string, unknown> {
+	return recordAt(configOf(raw).settings);
+}
+
+function firstParticipant(raw: Record<string, unknown>): Record<string, unknown> {
+	const participants = configOf(raw).participants;
+	if (!Array.isArray(participants)) throw new Error("expected an array");
+	return recordAt(participants[0]);
+}
+
+function messageAt(raw: Record<string, unknown>, index: number): Record<string, unknown> {
+	const messages = raw.messages;
+	if (!Array.isArray(messages)) throw new Error("expected an array");
+	return recordAt(messages[index]);
+}
+
+function message(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+	return {
+		id: 1,
+		role: "agent",
+		authorId: "ada",
+		authorName: "Ada",
+		kind: "discussion",
+		content: "hello",
+		timestamp: 1,
+		...overrides,
+	};
+}
+
+interface RejectionScene {
+	name: string;
+	damage(raw: Record<string, unknown>): void;
+}
+
+const REJECTION_SCENES: RejectionScene[] = [
+	{ name: "wrong version", damage: (raw) => { raw.version = 2; } },
+	{ name: "unknown phase", damage: (raw) => { raw.phase = "bogus"; } },
+	{ name: "non-object config", damage: (raw) => { raw.config = null; } },
+	{ name: "non-string topic", damage: (raw) => { configOf(raw).topic = 7; } },
+	{ name: "non-array participants", damage: (raw) => { configOf(raw).participants = {}; } },
+	{ name: "malformed participant", damage: (raw) => { configOf(raw).participants = [null]; } },
+	{ name: "participant without id", damage: (raw) => { firstParticipant(raw).id = 7; } },
+	{ name: "participant with unknown thinking", damage: (raw) => { firstParticipant(raw).thinking = "hyper"; } },
+	{ name: "participant with non-string prompt", damage: (raw) => { firstParticipant(raw).systemPrompt = 7; } },
+	{ name: "participant with non-string prompt file", damage: (raw) => { firstParticipant(raw).systemPromptFile = 7; } },
+	{ name: "missing mom", damage: (raw) => { delete configOf(raw).mom; } },
+	{ name: "non-object mom", damage: (raw) => { configOf(raw).mom = "minutes"; } },
+	{ name: "mom without model", damage: (raw) => { configOf(raw).mom = { name: "M", provider: "p" }; } },
+	{
+		name: "mom with non-string prompt",
+		damage: (raw) => { configOf(raw).mom = { name: "M", provider: "p", modelId: "m", systemPrompt: 1 }; },
+	},
+	{
+		name: "mom with non-string prompt file",
+		damage: (raw) => { configOf(raw).mom = { name: "M", provider: "p", modelId: "m", systemPromptFile: 1 }; },
+	},
+	{ name: "missing settings", damage: (raw) => { delete configOf(raw).settings; } },
+	{ name: "rounds below bound", damage: (raw) => { settingsOf(raw).maxRounds = 0; } },
+	{ name: "rounds above bound", damage: (raw) => { settingsOf(raw).maxRounds = 51; } },
+	{ name: "passes above bound", damage: (raw) => { settingsOf(raw).maxReportPasses = 21; } },
+	{ name: "unknown steer behavior", damage: (raw) => { settingsOf(raw).steerBehavior = "later"; } },
+	{ name: "tokens below bound", damage: (raw) => { settingsOf(raw).maxOutputTokens = 128; } },
+	{ name: "non-array attachments", damage: (raw) => { configOf(raw).attachments = "files"; } },
+	{ name: "malformed attachment", damage: (raw) => { configOf(raw).attachments = [null]; } },
+	{ name: "attachment without path", damage: (raw) => { configOf(raw).attachments = [{ path: 1, content: "" }]; } },
+	{ name: "attachment without content", damage: (raw) => { configOf(raw).attachments = [{ path: "a", content: 1 }]; } },
+	{ name: "non-array messages", damage: (raw) => { raw.messages = {}; } },
+	{ name: "malformed message", damage: (raw) => { raw.messages = [null]; } },
+	{ name: "message with non-number id", damage: (raw) => { raw.messages = [message({ id: "1" })]; } },
+	{ name: "message with unknown role", damage: (raw) => { raw.messages = [message({ role: "robot" })]; } },
+	{ name: "message with non-string author id", damage: (raw) => { raw.messages = [message({ authorId: 5 })]; } },
+	{ name: "message with unknown kind", damage: (raw) => { raw.messages = [message({ kind: "bogus" })]; } },
+	{ name: "message with non-string content", damage: (raw) => { raw.messages = [message({ content: 5 })]; } },
+	{ name: "message with non-string thinking", damage: (raw) => { raw.messages = [message({ thinking: 5 })]; } },
+	{ name: "message with non-boolean quorum", damage: (raw) => { raw.messages = [message({ quorum: "yes" })]; } },
+	{ name: "message with non-number timestamp", damage: (raw) => { raw.messages = [message({ timestamp: "now" })]; } },
+	{ name: "non-array notes history", damage: (raw) => { raw.notesHistory = {}; } },
+	{ name: "malformed notes history entry", damage: (raw) => { raw.notesHistory = [null]; } },
+	{ name: "notes history without round", damage: (raw) => { raw.notesHistory = [{ text: "n" }]; } },
+	{
+		name: "notes history with non-number timestamp",
+		damage: (raw) => { raw.notesHistory = [{ round: 1, text: "n", timestamp: "now" }]; },
+	},
+	{ name: "non-array report history", damage: (raw) => { raw.reportHistory = {}; } },
+	{ name: "malformed report history entry", damage: (raw) => { raw.reportHistory = [null]; } },
+	{ name: "report history without version", damage: (raw) => { raw.reportHistory = [{ text: "r", timestamp: 1 }]; } },
+	{
+		name: "report history with non-string after",
+		damage: (raw) => { raw.reportHistory = [{ version: 1, text: "r", timestamp: 1, after: 5 }]; },
+	},
+	{ name: "non-object runtime", damage: (raw) => { raw.runtime = []; } },
+	{ name: "malformed runtime entry", damage: (raw) => { raw.runtime = { ada: null }; } },
+	{
+		name: "runtime with non-boolean quorum",
+		damage: (raw) => { raw.runtime = { ada: { quorum: "yes", approved: false, usage: emptyUsage() } }; },
+	},
+	{
+		name: "runtime with non-boolean approval",
+		damage: (raw) => { raw.runtime = { ada: { quorum: null, approved: "no", usage: emptyUsage() } }; },
+	},
+	{
+		name: "runtime with malformed usage",
+		damage: (raw) => { raw.runtime = { ada: { quorum: null, approved: false, usage: null } }; },
+	},
+	{
+		name: "runtime with incomplete usage",
+		damage: (raw) => {
+			raw.runtime = { ada: { quorum: null, approved: false, usage: { input: 1, output: 1, total: 2, cost: 0 } } };
+		},
+	},
+	{
+		name: "runtime with non-string error",
+		damage: (raw) => { raw.runtime = { ada: { quorum: null, approved: false, usage: emptyUsage(), error: 5 } }; },
+	},
+	{ name: "non-array approvals", damage: (raw) => { raw.approved = "ada"; } },
+	{ name: "approval with non-string id", damage: (raw) => { raw.approved = ["ada", 7]; } },
+	{ name: "non-number savedAt", damage: (raw) => { raw.savedAt = "now"; } },
+	{ name: "non-number startedAt", damage: (raw) => { raw.startedAt = null; } },
+	{ name: "non-number round", damage: (raw) => { raw.round = "0"; } },
+	{ name: "non-number reportVersion", damage: (raw) => { raw.reportVersion = "0"; } },
+	{ name: "non-number currentIndex", damage: (raw) => { raw.currentIndex = "0"; } },
+	{ name: "non-number reviewIndex", damage: (raw) => { raw.reviewIndex = "0"; } },
+	{ name: "non-number pass", damage: (raw) => { raw.pass = "0"; } },
+	{ name: "non-number endedAt", damage: (raw) => { raw.endedAt = "done"; } },
+	{ name: "non-string notes", damage: (raw) => { raw.notes = 1; } },
+	{ name: "non-string report", damage: (raw) => { raw.report = 1; } },
+	{ name: "non-boolean pendingReportDraft", damage: (raw) => { raw.pendingReportDraft = "yes"; } },
+	{ name: "non-boolean quorumReached", damage: (raw) => { raw.quorumReached = 0; } },
+	{ name: "non-object pending revision", damage: (raw) => { raw.pendingRevision = "x"; } },
+	{
+		name: "pending revision without reviewer",
+		damage: (raw) => { raw.pendingRevision = { reviewerId: 1, reviewerName: "Ada", feedback: "" }; },
+	},
+	{
+		name: "pending revision without feedback",
+		damage: (raw) => { raw.pendingRevision = { reviewerId: "a", reviewerName: "Ada", feedback: 1 }; },
+	},
+];
 
 describe("session store", () => {
 	test("saves, lists, and deletes sessions per folder", async () => {
@@ -153,6 +311,146 @@ describe("session store", () => {
 	test("migration is a no-op without a legacy file", async () => {
 		const store = createSessionStore(await tempHome());
 		await expect(store.migrateLegacy("/tmp/project-a")).resolves.toBeUndefined();
+	});
+
+	test("rejects valid JSON snapshots that are not objects", async () => {
+		const home = await tempHome();
+		const store = createSessionStore(home);
+		store.save(session({ id: "anchor" }));
+		await store.flush();
+		const folder = await sessionFolder(home);
+		await writeFile(join(folder, "array.json"), "[]");
+		await writeFile(join(folder, "null.json"), "null");
+		await writeFile(join(folder, "string.json"), '"snapshot"');
+
+		expect((await store.list("/tmp/project-a")).map((entry) => entry.id)).toEqual(["anchor"]);
+	});
+
+	for (const scene of REJECTION_SCENES) {
+		test(`rejects snapshots with ${scene.name}`, async () => {
+			const home = await tempHome();
+			const store = createSessionStore(home);
+			store.save(session({ id: "anchor" }));
+			await store.flush();
+			const folder = await sessionFolder(home);
+			const raw: Record<string, unknown> = { ...session({ id: "damaged" }) };
+			scene.damage(raw);
+			await writeFile(join(folder, "damaged.json"), JSON.stringify(raw));
+
+			expect((await store.list("/tmp/project-a")).map((entry) => entry.id)).toEqual(["anchor"]);
+		});
+	}
+
+	test("accepts and restores a complete snapshot", async () => {
+		const home = await tempHome();
+		const store = createSessionStore(home);
+		const rich = session({
+			id: "rich",
+			savedAt: 9,
+			config: {
+				topic: "Rich",
+				participants: [
+					{
+						id: "ada",
+						name: "Ada",
+						provider: "p",
+						modelId: "m",
+						thinking: "high",
+						systemPrompt: "Be terse",
+						systemPromptFile: "ada.md",
+					},
+					{ id: "bob", name: "Bob", provider: "p", modelId: "m", thinking: "off", systemPromptFile: "bob.md" },
+				],
+				mom: { name: "Minutes", provider: "p", modelId: "m", systemPrompt: "Summarize", systemPromptFile: "mom.md" },
+				settings: { maxRounds: 50, maxReportPasses: 20, steerBehavior: "queue", maxOutputTokens: 64000 },
+				attachments: [{ path: "notes.txt", content: "attached" }],
+			},
+			messages: [
+				{
+					id: 3,
+					role: "agent",
+					authorId: "ada",
+					authorName: "Ada",
+					kind: "discussion",
+					content: "hi",
+					thinking: "because",
+					quorum: true,
+					timestamp: 2,
+				},
+				{ id: 4, role: "system", authorId: null, authorName: "System", kind: "system", content: "notice", timestamp: 3 },
+			],
+			notes: "notes",
+			notesHistory: [
+				{ round: 1, text: "n1", timestamp: 4 },
+				{ round: 2, text: "n2" },
+			],
+			report: "report",
+			reportVersion: 1,
+			reportHistory: [
+				{ version: 1, text: "r1", timestamp: 5, after: "ada" },
+				{ version: 2, text: "r2", timestamp: 6 },
+			],
+			currentIndex: 1,
+			reviewIndex: 2,
+			pass: 1,
+			approved: ["ada"],
+			pendingRevision: { reviewerId: "bob", reviewerName: "Bob", feedback: "tighten" },
+			pendingReportDraft: true,
+			quorumReached: true,
+			runtime: {
+				ada: { quorum: true, approved: true, usage: { input: 1, output: 2, total: 3, cost: 0.5, turns: 4 }, error: "warn" },
+				bob: { quorum: null, approved: false, usage: emptyUsage() },
+			},
+			startedAt: 1,
+			endedAt: 7,
+		});
+		store.save(rich);
+		store.save(session({ id: "minimal", savedAt: 2 }));
+		await store.flush();
+
+		const listed = await store.list("/tmp/project-a");
+		expect(listed.map((entry) => entry.id)).toEqual(["rich", "minimal"]);
+		const restored = listed.find((entry) => entry.id === "rich");
+		if (!restored) throw new Error("rich session missing");
+		expect(restored).toEqual(rich);
+
+		const idleRunner: TurnRunner = {
+			run: () => Promise.resolve({ status: "aborted" }),
+			effectiveThinking: (_provider, _model, requested) => requested,
+		};
+		for (const state of listed) {
+			expect(() => new DiscussionEngine(state.config, idleRunner, state)).not.toThrow();
+		}
+		const engine = new DiscussionEngine(restored.config, idleRunner, restored);
+		expect(engine.messages.map((entry) => entry.id)).toEqual([3, 4]);
+		expect([...engine.approved]).toEqual(["ada"]);
+		expect(engine.runtime.get("ada")?.usage.total).toBe(3);
+		expect(engine.runtime.get("ada")?.error).toBe("warn");
+		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
+	});
+
+	test("ignores snapshots that cannot be serialized", async () => {
+		const store = createSessionStore(await tempHome());
+		const cyclic = session({ id: "cyclic" });
+		(cyclic as unknown as Record<string, unknown>).self = cyclic;
+		store.save(cyclic);
+		await store.flush();
+		expect(await store.list("/tmp/project-a")).toEqual([]);
+	});
+
+	test("swallows failed writes and deletes", async () => {
+		const home = await tempHome();
+		const store = createSessionStore(home);
+		store.save(session({ id: "anchor" }));
+		await store.flush();
+		const folder = await sessionFolder(home);
+		await rm(folder, { recursive: true });
+		await writeFile(folder, "blocked");
+
+		store.delete(session({ id: "gone" }));
+		store.save(session({ id: "blocked-save" }));
+		await store.flush();
+		expect(await store.list("/tmp/project-a")).toEqual([]);
 	});
 });
 
