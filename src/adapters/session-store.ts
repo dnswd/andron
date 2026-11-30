@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { isRecord } from "../core/guards.ts";
-import { normalizeToolNames, type ToolCallRecord } from "../core/tools.ts";
+import { normalizeToolNames, type FileMutation, type ToolCallRecord } from "../core/tools.ts";
 import {
 	emptyUsage,
 	MESSAGE_KIND_LABELS,
@@ -149,6 +149,34 @@ function sanitizeAttachment(value: unknown): TopicAttachment | null {
 	return { path, content };
 }
 
+function sanitizeMutations(value: unknown): FileMutation[] | null {
+	if (!Array.isArray(value)) return null;
+	const mutations: FileMutation[] = [];
+	for (const entry of value) {
+		if (!isRecord(entry)) return null;
+		const { path, tool, agentId, at, additions, deletions } = entry;
+		if (
+			typeof path !== "string" ||
+			typeof tool !== "string" ||
+			!isFiniteNumber(at) ||
+			!isFiniteNumber(additions) ||
+			!isFiniteNumber(deletions)
+		) {
+			return null;
+		}
+		if (agentId !== undefined && typeof agentId !== "string") return null;
+		mutations.push({
+			path,
+			tool,
+			...(typeof agentId === "string" ? { agentId } : {}),
+			at,
+			additions,
+			deletions,
+		});
+	}
+	return mutations;
+}
+
 function sanitizeToolCalls(value: unknown): ToolCallRecord[] | null {
 	if (!Array.isArray(value)) return null;
 	const records: ToolCallRecord[] = [];
@@ -160,6 +188,12 @@ function sanitizeToolCalls(value: unknown): ToolCallRecord[] | null {
 		if (output !== undefined && typeof output !== "string") return null;
 		if (error !== undefined && typeof error !== "string") return null;
 		if (endedAt !== undefined && !isFiniteNumber(endedAt)) return null;
+		let mutations: FileMutation[] | undefined;
+		if (entry.mutations !== undefined) {
+			const parsed = sanitizeMutations(entry.mutations);
+			if (!parsed) return null;
+			mutations = parsed;
+		}
 		records.push({
 			id,
 			name,
@@ -168,6 +202,7 @@ function sanitizeToolCalls(value: unknown): ToolCallRecord[] | null {
 			...(typeof error === "string" ? { error } : {}),
 			startedAt,
 			...(isFiniteNumber(endedAt) ? { endedAt } : {}),
+			...(mutations ? { mutations } : {}),
 		});
 	}
 	return records;

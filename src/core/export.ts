@@ -82,6 +82,9 @@ export function buildSessionMarkdown(input: SessionExport): string {
 				lines.push(
 					`- \`${call.name}\` · ${status}${duration ? ` · ${duration}` : ""} · args: \`${toolInputDetail(call.input, 500)}\``,
 				);
+				for (const mutation of call.mutations ?? []) {
+					lines.push(`  - file: ${mutation.path} (+${mutation.additions}/−${mutation.deletions})`);
+				}
 				const body = call.error ?? call.output;
 				if (body) {
 					lines.push("", `  ${call.error ? "error" : "output"}:`, "", "```text", toolOutputPreview(body, 6, 800), "```");

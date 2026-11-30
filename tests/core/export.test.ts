@@ -129,6 +129,7 @@ describe("session export", () => {
 							output: `${"line\n".repeat(200)}TAIL`,
 							startedAt: 1,
 							endedAt: 12,
+							mutations: [{ path: "a.txt", tool: "edit", at: 12, additions: 2, deletions: 1 }],
 						},
 						{
 							id: "tool-2",
@@ -149,6 +150,7 @@ describe("session export", () => {
 		expect(markdown).toContain("**Tool calls**");
 		expect(markdown).toContain("`read` · ok · 11ms");
 		expect(markdown).toContain("`read` · error · 2ms");
+		expect(markdown).toContain("file: a.txt (+2/−1)");
 		expect(markdown).toContain("[redacted]");
 		expect(markdown).not.toContain("API_SECRET_VALUE");
 		expect(markdown).not.toContain("TOKEN_VALUE");

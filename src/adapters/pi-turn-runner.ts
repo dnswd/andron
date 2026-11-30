@@ -16,7 +16,7 @@ import {
 import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent";
 import { clampThinkingLevel, findModel } from "./catalog.ts";
 import type { TurnRequest, TurnResult, TurnRunner } from "../core/turn-runner.ts";
-import type { ToolCallRecord, ToolSpec } from "../core/tools.ts";
+import type { FileMutation, ToolCallRecord, ToolSpec } from "../core/tools.ts";
 import type { ModelUsage, ThinkingLevel } from "../core/types.ts";
 
 const REASONING_EFFORT: Record<Exclude<ThinkingLevel, "off">, Effort> = {
@@ -237,6 +237,7 @@ export class PiTurnRunner implements TurnRunner {
 					request.onToolStart?.(record);
 					let content: string;
 					let isError = false;
+					let mutations: FileMutation[] | undefined;
 					if (!spec) {
 						content = `Tool "${call.name}" is not available.`;
 						isError = true;
@@ -263,6 +264,7 @@ export class PiTurnRunner implements TurnRunner {
 							const result = await Promise.race([execution, timeoutRace.promise, abortRace.promise]);
 							content = result.content;
 							isError = result.isError === true;
+							mutations = result.mutations;
 						} catch (error) {
 							const afterToolAbort = terminal();
 							if (afterToolAbort) return afterToolAbort;
@@ -283,6 +285,9 @@ export class PiTurnRunner implements TurnRunner {
 					record.endedAt = Date.now();
 					record.output = previewOutput(content);
 					if (isError) record.error = previewOutput(content);
+					if (mutations?.length) {
+						record.mutations = mutations.map((mutation) => ({ ...mutation, agentId: request.participantId }));
+					}
 					request.onToolEnd?.(record);
 					records.push(record);
 					const toolMessage: ToolResultMessage = {

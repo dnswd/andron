@@ -10,9 +10,19 @@ export interface ToolSpec {
 	execute(input: unknown, signal: AbortSignal): Promise<ToolExecutionResult>;
 }
 
+export interface FileMutation {
+	path: string;
+	tool: string;
+	agentId?: string;
+	at: number;
+	additions: number;
+	deletions: number;
+}
+
 export interface ToolExecutionResult {
 	content: string;
 	isError?: boolean;
+	mutations?: FileMutation[];
 }
 
 export interface ToolCallRecord {
@@ -24,6 +34,7 @@ export interface ToolCallRecord {
 	error?: string;
 	startedAt: number;
 	endedAt?: number;
+	mutations?: FileMutation[];
 }
 
 /** Setup-facing description of one available tool. */

@@ -735,6 +735,28 @@ describe("PiTurnRunner", () => {
 		}
 	});
 
+	test("stamps returned mutations with the participant id", async () => {
+		const call = toolCall("call-edit", "edit", { path: "a.txt" });
+		const tool = toolSpec("edit", async () => ({
+			content: "Edited a.txt",
+			mutations: [{ path: "a.txt", tool: "edit", at: 1, additions: 1, deletions: 1 }],
+		}));
+		let requests = 0;
+		const stream: StreamFunction = () => {
+			requests++;
+			if (requests === 1) return streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }, toolDone([call])]);
+			return streamOf([textDone("DONE")]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), { stream, retryDelayMs: 0, tools: [tool] });
+
+		const result = await runner.run(request({ tools: [tool] }));
+
+		if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		expect(result.toolCalls?.[0]?.mutations).toEqual([
+			{ path: "a.txt", tool: "edit", agentId: "ada", at: 1, additions: 1, deletions: 1 },
+		]);
+	});
+
 	test("effectiveThinking keeps off local and clamps other levels", () => {
 		const runner = new PiTurnRunner(registry({ model }));
 		expect(runner.effectiveThinking("p", "m", "off")).toBe("off");

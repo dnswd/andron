@@ -174,6 +174,48 @@ const REJECTION_SCENES: RejectionScene[] = [
 			raw.messages = [message({ toolCalls: [{ id: "t", name: "read", input: {}, startedAt: 1, endedAt: "now" }] })];
 		},
 	},
+	{
+		name: "tool call with non-array mutations",
+		damage: (raw) => {
+			raw.messages = [message({ toolCalls: [{ id: "t", name: "edit", input: {}, startedAt: 1, mutations: {} }] })];
+		},
+	},
+	{
+		name: "tool call with malformed mutation",
+		damage: (raw) => {
+			raw.messages = [message({ toolCalls: [{ id: "t", name: "edit", input: {}, startedAt: 1, mutations: [null] }] })];
+		},
+	},
+	{
+		name: "mutation with missing counts",
+		damage: (raw) => {
+			raw.messages = [
+				message({
+					toolCalls: [
+						{ id: "t", name: "edit", input: {}, startedAt: 1, mutations: [{ path: "a", tool: "edit", at: 1 }] },
+					],
+				}),
+			];
+		},
+	},
+	{
+		name: "mutation with non-string agent",
+		damage: (raw) => {
+			raw.messages = [
+				message({
+					toolCalls: [
+						{
+							id: "t",
+							name: "edit",
+							input: {},
+							startedAt: 1,
+							mutations: [{ path: "a", tool: "edit", agentId: 5, at: 1, additions: 1, deletions: 1 }],
+						},
+					],
+				}),
+			];
+		},
+	},
 	{ name: "non-array notes history", damage: (raw) => { raw.notesHistory = {}; } },
 	{ name: "malformed notes history entry", damage: (raw) => { raw.notesHistory = [null]; } },
 	{ name: "notes history without round", damage: (raw) => { raw.notesHistory = [{ text: "n" }]; } },
@@ -480,6 +522,9 @@ describe("session store", () => {
 							output: "DATA",
 							startedAt: 2,
 							endedAt: 3,
+							mutations: [
+								{ path: "a.txt", tool: "edit", agentId: "ada", at: 3, additions: 1, deletions: 1 },
+							],
 						},
 					],
 					timestamp: 2,
@@ -532,6 +577,14 @@ describe("session store", () => {
 		const engine = new DiscussionEngine(restored.config, idleRunner, restored);
 		expect(engine.messages.map((entry) => entry.id)).toEqual([3, 4]);
 		expect(engine.messages[0]?.toolCalls?.[0]).toMatchObject({ id: "tool-1", name: "read", output: "DATA" });
+		expect(engine.messages[0]?.toolCalls?.[0]?.mutations?.[0]).toEqual({
+			path: "a.txt",
+			tool: "edit",
+			agentId: "ada",
+			at: 3,
+			additions: 1,
+			deletions: 1,
+		});
 		expect(engine.config.participants[0]?.tools).toEqual(["read", "bash"]);
 		expect([...engine.approved]).toEqual(["ada"]);
 		expect(engine.runtime.get("ada")?.usage.total).toBe(3);

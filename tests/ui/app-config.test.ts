@@ -179,5 +179,8 @@ describe("App setup wiring", () => {
 		const picker = plain(app.render(100));
 		expect(picker).toContain("[ ] read");
 		expect(picker).toContain("read-only");
+		expect(picker).toContain("edit");
+		expect(picker).toContain("write");
+		expect(picker).toContain("mutating");
 	});
 });
