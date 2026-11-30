@@ -153,6 +153,20 @@ async function resolveInside(root: string, requested: string): Promise<{ root: s
 	}
 }
 
+/** Explicit roots must obey the same hidden/ignored rules as the walker, except `.env.example`. */
+function ignoredLocation(root: string, target: string): boolean {
+	const rel = relative(root, target);
+	if (rel === "") return false;
+	const segments = rel.split(sep);
+	for (let index = 0; index < segments.length; index++) {
+		const segment = segments[index] ?? "";
+		if (segment === "") continue;
+		if (SKIP_DIRS[segment] === true) return true;
+		if (segment.startsWith(".") && !(index === segments.length - 1 && segment === ".env.example")) return true;
+	}
+	return false;
+}
+
 async function* walkFiles(base: string, depth: number, config: WalkConfig): AsyncGenerator<WalkFile> {
 	if (depth > config.maxDepth) return;
 	let entries;
@@ -204,13 +218,13 @@ async function grepFiles(
 			break;
 		}
 		if (matcher && !matcher.match(file.relativePath)) continue;
-		const info = await stat(file.absolute);
-		if (info.size > MAX_SEARCH_FILE_BYTES) {
-			config.state.largeSkipped += 1;
-			continue;
-		}
 		let buffer: Buffer;
 		try {
+			const info = await stat(file.absolute);
+			if (info.size > MAX_SEARCH_FILE_BYTES) {
+				config.state.largeSkipped += 1;
+				continue;
+			}
 			buffer = await readFile(file.absolute);
 		} catch {
 			config.state.unreadableSkipped += 1;
@@ -307,6 +321,9 @@ export function createGrepTool(cwd: string, options: SearchOptions = {}): ToolSp
 			}
 			const resolved = await resolveInside(root, parsed.path);
 			if (!resolved) return { content: `Path not found or outside the workspace: ${parsed.path}`, isError: true };
+			if (ignoredLocation(resolved.root, resolved.target)) {
+				return { content: `Path is hidden or ignored: ${parsed.path}`, isError: true };
+			}
 			const info = await stat(resolved.target);
 			const state = newState();
 			const config: WalkConfig = {
@@ -363,6 +380,9 @@ export function createGlobTool(cwd: string, options: SearchOptions = {}): ToolSp
 			checkAbort(signal);
 			const resolved = await resolveInside(root, parsed.path);
 			if (!resolved) return { content: `Path not found or outside the workspace: ${parsed.path}`, isError: true };
+			if (ignoredLocation(resolved.root, resolved.target)) {
+				return { content: `Path is hidden or ignored: ${parsed.path}`, isError: true };
+			}
 			const info = await stat(resolved.target);
 			if (!info.isDirectory()) return { content: `Not a directory: ${parsed.path}`, isError: true };
 			const state = newState();

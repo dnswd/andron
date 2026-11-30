@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -180,6 +181,55 @@ describe("grep tool", () => {
 			expect(notRegular.isError).toBe(true);
 			expect(notRegular.content).toContain("Not a regular file or directory");
 		}
+	});
+
+	test("rejects explicit hidden or ignored roots but allows .env.example", async () => {
+		const root = await workspace();
+		await write(root, ".git/config", "TODO git\n");
+		await write(root, "node_modules/pkg/index.ts", "TODO dep\n");
+		await write(root, ".hidden/file.ts", "TODO hidden\n");
+		await write(root, ".env.example", "env TODO\n");
+		await write(root, "src/a.ts", "TODO src\n");
+
+		for (const path of [".git", ".git/config", "node_modules", "node_modules/pkg", ".hidden", ".hidden/file.ts"]) {
+			const grep = await runGrep(root, { pattern: "TODO", path });
+			expect(grep.isError).toBe(true);
+			expect(grep.content).toContain("Path is hidden or ignored");
+			const glob = await runGlob(root, { pattern: "*", path });
+			expect(glob.isError).toBe(true);
+			expect(glob.content).toContain("Path is hidden or ignored");
+		}
+
+		const env = await runGrep(root, { pattern: "TODO", path: ".env.example" });
+		expect(env.isError).toBeUndefined();
+		expect(env.content).toContain(".env.example:1: env TODO");
+
+		const src = await runGrep(root, { pattern: "TODO", path: "src" });
+		expect(src.content).toContain("src/a.ts:1: TODO src");
+
+		const envGlob = await runGlob(root, { pattern: "*", path: ".env.example" });
+		expect(envGlob.isError).toBe(true);
+		expect(envGlob.content).toContain("Not a directory");
+
+		const srcGlob = await runGlob(root, { pattern: "**/*.ts", path: "src" });
+		expect(srcGlob.content).toContain("src/a.ts");
+	});
+
+	test("counts a file that disappears before stat as unreadable", async () => {
+		const root = await workspace();
+		const victim = join(root, "vanish.txt");
+		await write(root, "vanish.txt", "TODO gone\n");
+		let calls = 0;
+		const result = await runGrep(root, { pattern: "TODO" }, undefined, {
+			now: () => {
+				calls += 1;
+				if (calls === 2) rmSync(victim, { force: true });
+				return 0;
+			},
+		});
+		expect(result.content).toContain("No matches.");
+		expect(result.content).toContain("1 unreadable skipped");
+		expect(result.content).toContain("0 files scanned");
 	});
 
 	test("skips binary, invalid UTF-8, large, and unreadable files", async () => {
