@@ -49,22 +49,61 @@ const transcript: TranscriptMessage[] = [
 ];
 
 describe("tag parsing", () => {
-	test("parses and strips an explicit quorum vote", () => {
+	test("parses and strips a final-line quorum vote", () => {
 		expect(parseQuorum("answer\n<QUORUM>TRUE</QUORUM>")).toEqual({ text: "answer", vote: true });
-		expect(parseQuorum("answer <QUORUM>false</QUORUM>")).toEqual({ text: "answer", vote: false });
+		expect(parseQuorum("answer\n<QUORUM>false</QUORUM>")).toEqual({ text: "answer", vote: false });
 	});
 
 	test("parses a plain quorum line", () => {
 		expect(parseQuorum("answer\nQUORUM: TRUE")).toEqual({ text: "answer", vote: true });
+		expect(parseQuorum("answer\nQUORUM: FALSE  ")).toEqual({ text: "answer", vote: false });
 	});
 
 	test("returns null when no vote is present", () => {
 		expect(parseQuorum("just text")).toEqual({ text: "just text", vote: null });
+		expect(parseQuorum("answer\nQUORUM: TRUE\n\n")).toEqual({ text: "answer", vote: true });
+		expect(parseQuorum("")).toEqual({ text: "", vote: null });
 	});
 
-	test("detects approval", () => {
+	test("ignores quorum tags that are not on the final line", () => {
+		expect(parseQuorum("Example: <QUORUM>FALSE</QUORUM> is how you vote.")).toEqual({
+			text: "Example: <QUORUM>FALSE</QUORUM> is how you vote.",
+			vote: null,
+		});
+		expect(parseQuorum("answer\n<QUORUM>TRUE</QUORUM>\nmore prose")).toEqual({
+			text: "answer\n<QUORUM>TRUE</QUORUM>\nmore prose",
+			vote: null,
+		});
+	});
+
+	test("uses the last tag/final protocol line when several are present", () => {
+		expect(
+			parseQuorum("Example: <QUORUM>FALSE</QUORUM> is how you vote.\nReal answer\n<QUORUM>TRUE</QUORUM>"),
+		).toEqual({
+			text: "Example: <QUORUM>FALSE</QUORUM> is how you vote.\nReal answer",
+			vote: true,
+		});
+		expect(parseQuorum("answer\n<QUORUM>TRUE</QUORUM>\n<QUORUM>FALSE</QUORUM>")).toEqual({
+			text: "answer\n<QUORUM>TRUE</QUORUM>",
+			vote: false,
+		});
+	});
+
+	test("detects approval when the response is exactly the token", () => {
 		expect(parseApproval("<APPROVED>")).toEqual({ text: "", approved: true });
+		expect(parseApproval("  <APPROVED>  ")).toEqual({ text: "", approved: true });
+		expect(parseApproval("<approved>\n")).toEqual({ text: "", approved: true });
+		expect(parseApproval("<APPROVED>.")).toEqual({ text: ".", approved: true });
+	});
+
+	test("rejects negated, quoted, explanatory, and accompanied approval mentions", () => {
+		expect(parseApproval("The report is wrong; I cannot write <APPROVED> here.").approved).toBe(false);
+		expect(parseApproval("`<APPROVED>`").approved).toBe(false);
+		expect(parseApproval('Reply "<APPROVED>"').approved).toBe(false);
+		expect(parseApproval("I would say <APPROVED>, but section 2 is wrong.").approved).toBe(false);
+		expect(parseApproval("Report is accurate.\n<APPROVED>").approved).toBe(false);
 		expect(parseApproval("missing detail")).toEqual({ text: "missing detail", approved: false });
+		expect(parseApproval("")).toEqual({ text: "", approved: false });
 	});
 });
 

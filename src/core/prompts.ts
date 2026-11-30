@@ -143,8 +143,8 @@ export function reviewPrompt(
 		...(custom ? ["PARTICIPANT INSTRUCTIONS", custom, ""] : []),
 		`You are ${participant.name}. The group reached quorum and the Minutes-of-Meeting writer drafted the final report.`,
 		"Your job is to verify that the report faithfully reflects the discussion and your position.",
-		"- If it is accurate and complete, reply with exactly: <APPROVED>",
-		"- Otherwise, list the precise corrections required. Do not write <APPROVED> in that case.",
+		"- If it is accurate and complete, reply with only the approval token <APPROVED> as your entire response.",
+		"- Otherwise, list the precise corrections required and reply with those corrections only; do not include the approval token.",
 		"Do not rewrite the report yourself.",
 	].join("\n");
 
@@ -157,7 +157,7 @@ export function reviewPrompt(
 		`CURRENT REPORT (draft v${version})`,
 		report.trim(),
 		"",
-		`Review draft v${version} as ${participant.name}. Reply with <APPROVED> or exact corrections.`,
+		`Review draft v${version} as ${participant.name}. Reply with only <APPROVED> if it is accurate; otherwise reply with exact corrections.`,
 	].join("\n");
 
 	return { system, prompt };
@@ -199,26 +199,40 @@ export function revisionPrompt(
 	return { system, prompt };
 }
 
-const QUORUM_TAG = /<QUORUM>\s*(TRUE|FALSE)\s*<\/QUORUM>/gi;
+const QUORUM_TAG_LINE = /^<QUORUM>\s*(TRUE|FALSE)\s*<\/QUORUM>$/i;
+const QUORUM_PLAIN_LINE = /^QUORUM\s*[:\-]?\s*(TRUE|FALSE)$/i;
 
+/**
+ * Extract a quorum vote from the response's final non-empty line only.
+ *
+ * Inline mentions and examples earlier in the prose never vote, and earlier
+ * protocol-looking lines are treated as ordinary text. The final line may be an
+ * anchored `<QUORUM>TRUE|FALSE</QUORUM>` tag or a plain `QUORUM: TRUE|FALSE`.
+ */
 export function parseQuorum(raw: string): { text: string; vote: boolean | null } {
-	let vote: boolean | null = null;
-	for (const match of raw.matchAll(QUORUM_TAG)) {
-		vote = (match[1] ?? "").toUpperCase() === "TRUE";
-	}
-	let text = raw.replace(QUORUM_TAG, "").trim();
-	const plain = text.match(/^\s*QUORUM\s*[:\-]?\s*(TRUE|FALSE)\s*$/im);
-	if (plain) {
-		if (vote === null) vote = (plain[1] ?? "").toUpperCase() === "TRUE";
-		text = text.replace(plain[0], "").trim();
-	}
-	return { text: text || raw.trim(), vote };
+	const lines = raw.split(/\r?\n/);
+	let lastIndex = lines.length - 1;
+	while (lastIndex >= 0 && (lines[lastIndex] ?? "").trim() === "") lastIndex--;
+	if (lastIndex < 0) return { text: raw.trim(), vote: null };
+	const finalLine = (lines[lastIndex] ?? "").trim();
+	const match = QUORUM_TAG_LINE.exec(finalLine) ?? QUORUM_PLAIN_LINE.exec(finalLine);
+	if (!match) return { text: raw.trim(), vote: null };
+	const vote = (match[1] ?? "").toUpperCase() === "TRUE";
+	lines.splice(lastIndex, 1);
+	const remaining = lines.join("\n").trim();
+	return { text: remaining || raw.trim(), vote };
 }
 
 const APPROVAL_TAG = /<APPROVED>/gi;
+const APPROVAL_RESPONSE = /^\s*<APPROVED>\s*[.!]?\s*$/i;
 
+/**
+ * Approve only when the whole response is the approval token.
+ *
+ * Inline, quoted, negated, or explanatory mentions all count as rejection; the
+ * token is still stripped from the returned correction text.
+ */
 export function parseApproval(raw: string): { text: string; approved: boolean } {
-	const approved = APPROVAL_TAG.test(raw);
-	APPROVAL_TAG.lastIndex = 0;
+	const approved = APPROVAL_RESPONSE.test(raw);
 	return { text: raw.replace(APPROVAL_TAG, "").trim(), approved };
 }

@@ -29,6 +29,7 @@ class ScriptedRunner implements TurnRunner {
 	#results: TurnResult[];
 	#gates = new Map<number, Promise<void>>();
 	#firstRequest = Promise.withResolvers<void>();
+	#requestWaiters: Array<{ count: number; resolve: () => void }> = [];
 	private readonly resolveFirst: () => void;
 
 	constructor(results: TurnResult[], gates: Record<number, Promise<void>> = {}) {
@@ -41,10 +42,22 @@ class ScriptedRunner implements TurnRunner {
 		return this.#firstRequest.promise;
 	}
 
+	waitForRequest(count: number): Promise<void> {
+		if (this.requests.length >= count) return Promise.resolve();
+		const waiter = Promise.withResolvers<void>();
+		this.#requestWaiters.push({ count, resolve: waiter.resolve });
+		return waiter.promise;
+	}
+
 	async run(request: TurnRequest): Promise<TurnResult> {
 		const index = this.requests.length;
 		this.requests.push(request);
 		this.resolveFirst();
+		this.#requestWaiters = this.#requestWaiters.filter((waiter) => {
+			if (this.requests.length < waiter.count) return true;
+			waiter.resolve();
+			return false;
+		});
 		const gate = this.#gates.get(index);
 		if (gate) await gate;
 		const result = this.#results.shift();
@@ -202,13 +215,49 @@ describe("DiscussionEngine", () => {
 		]);
 	});
 
+	test("treats a reviewer correction containing the literal approval token as a revision request", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT_V1"),
+			ok("Section two is wrong; I cannot write <APPROVED> here."),
+			ok("REPORT_V2"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(engine.report).toBe("REPORT_V2");
+		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
+		expect(runner.requests.map((request) => request.kind)).toEqual([
+			"discussion",
+			"discussion",
+			"notes",
+			"report",
+			"review",
+			"revision",
+			"review",
+			"review",
+		]);
+		expect(
+			runner.requests.some((request) => request.kind === "revision" && request.prompt.includes("Section two is wrong")),
+		).toBe(true);
+	});
+
 	test("steering resets consensus and reaches the next speaker", async () => {
 		const gate = Promise.withResolvers<void>();
 		const runner = new ScriptedRunner(
 			[
 				ok("<QUORUM>TRUE</QUORUM>"),
 				ok("<QUORUM>TRUE</QUORUM>"),
-				ok("NOTES"),
+				ok("NOTES_ROUND_ONE"),
+				ok("<QUORUM>TRUE</QUORUM>"),
+				ok("<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES_ROUND_TWO"),
 				ok("REPORT"),
 				ok("<APPROVED>"),
 				ok("<APPROVED>"),
@@ -230,6 +279,95 @@ describe("DiscussionEngine", () => {
 		expect(runner.requests[1]?.prompt).toContain("USER STEERING");
 		expect(engine.messages.some((entry) => entry.kind === "steer" && entry.content === "STEER_MARKER")).toBe(true);
 		expect(engine.phase).toBe("completed");
+	});
+
+	test("a queued steer invalidates the in-flight discussion vote", async () => {
+		const gate = Promise.withResolvers<void>();
+		const runner = new ScriptedRunner(
+			[
+				ok("ada pre-steer answer\n<QUORUM>TRUE</QUORUM>"),
+				ok("bob post-steer answer\n<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES_ROUND_ONE"),
+				ok("ada re-evaluated\n<QUORUM>TRUE</QUORUM>"),
+				ok("bob re-evaluated\n<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES_ROUND_TWO"),
+				ok("REPORT"),
+				ok("<APPROVED>"),
+				ok("<APPROVED>"),
+			],
+			{ 0: gate.promise },
+		);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "queue" } }),
+			runner,
+		);
+		const adaVotes: Array<boolean | null | undefined> = [];
+		engine.subscribe((event) => {
+			if (event.type === "message" && event.message.authorId === "ada" && event.message.kind === "discussion") {
+				adaVotes.push(engine.runtime.get("ada")?.quorum);
+			}
+		});
+		const done = engine.start();
+		await runner.waitForFirstRequest();
+
+		engine.steer("NEW_DIRECTION");
+		gate.resolve();
+		await done;
+
+		expect(adaVotes).toEqual([null, true]);
+		expect(engine.phase).toBe("completed");
+		expect(runner.requests.filter((request) => request.kind === "notes")).toHaveLength(2);
+		expect(runner.requests[3]?.prompt).toContain("NEW_DIRECTION");
+		const steerIndex = engine.messages.findIndex((entry) => entry.kind === "steer");
+		const staleReplyIndex = engine.messages.findIndex((entry) => entry.content.includes("ada pre-steer answer"));
+		expect(steerIndex).toBeGreaterThanOrEqual(0);
+		expect(staleReplyIndex).toBeGreaterThan(steerIndex);
+	});
+
+	test("a queued steer during review discards the in-flight approval", async () => {
+		const gate = Promise.withResolvers<void>();
+		const runner = new ScriptedRunner(
+			[
+				ok("<QUORUM>TRUE</QUORUM>"),
+				ok("<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES"),
+				ok("REPORT"),
+				ok("<APPROVED>"),
+				ok("<APPROVED>"),
+				ok("<APPROVED>"),
+			],
+			{ 4: gate.promise },
+		);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "queue" } }),
+			runner,
+		);
+		const approvalEvents: string[][] = [];
+		engine.subscribe((event) => {
+			if (event.type === "approvals") approvalEvents.push(event.ids);
+		});
+		const done = engine.start();
+		await runner.waitForRequest(5);
+
+		engine.steer("NEW_DIRECTION");
+		gate.resolve();
+		await done;
+
+		expect(approvalEvents).toEqual([[], [], ["bob"], ["bob", "ada"]]);
+		expect([...engine.approved].sort()).toEqual(["ada", "bob"]);
+		expect(engine.phase).toBe("completed");
+		expect(runner.requests.map((request) => request.kind)).toEqual([
+			"discussion",
+			"discussion",
+			"notes",
+			"report",
+			"review",
+			"review",
+			"review",
+		]);
+		expect(runner.requests[5]?.prompt).toContain("NEW_DIRECTION");
+		expect(runner.requests[6]?.participantId).toBe("ada");
+		expect(runner.requests[6]?.prompt).toContain("NEW_DIRECTION");
 	});
 
 	test("interrupt steering aborts the in-flight turn and re-runs the same speaker", async () => {
@@ -397,6 +535,35 @@ describe("DiscussionEngine", () => {
 		expect([...snapshot.approved].sort()).toEqual(["ada", "bob"]);
 		expect(snapshot.runtime.ada?.usage.turns).toBe(2);
 		expect(snapshot.runtime.ada?.usage.total).toBe(30);
+	});
+
+	test("unsubscribe detaches a listener while the session keeps running", async () => {
+		const gate = Promise.withResolvers<void>();
+		const runner = new ScriptedRunner(
+			[
+				ok("<QUORUM>TRUE</QUORUM>"),
+				ok("<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES"),
+				ok("REPORT"),
+				ok("<APPROVED>"),
+				ok("<APPROVED>"),
+			],
+			{ 0: gate.promise },
+		);
+		const engine = new DiscussionEngine(config(), runner);
+		const events: string[] = [];
+		const unsubscribe = engine.subscribe((event) => events.push(event.type));
+		const done = engine.start();
+		await runner.waitForFirstRequest();
+
+		unsubscribe();
+		const beforeRelease = events.slice();
+		gate.resolve();
+		await done;
+
+		expect(beforeRelease).toContain("turn_start");
+		expect(events).toEqual(beforeRelease);
+		expect(engine.phase).toBe("completed");
 	});
 
 	test("review failures advance the reviewer and stop after three consecutive failures", async () => {

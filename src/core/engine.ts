@@ -106,6 +106,8 @@ export class DiscussionEngine {
 	#runPromise: Promise<void> | null = null;
 	#resolveRun: (() => void) | null = null;
 	#consecutiveErrors = 0;
+	/** Bumped by every accepted steer; in-flight turns compare it to drop pre-steer consensus effects. */
+	#steerEpoch = 0;
 
 	constructor(config: SessionConfig, turnRunner: TurnRunner, state?: PersistedSessionState) {
 		this.config = config;
@@ -240,6 +242,7 @@ export class DiscussionEngine {
 			runtime.approved = false;
 		}
 		this.approved.clear();
+		this.#steerEpoch++;
 		this.#pushMessage({
 			role: "user",
 			authorId: null,
@@ -357,11 +360,7 @@ export class DiscussionEngine {
 			this.endedAt = Date.now();
 			this.#emit({ type: "phase", phase: this.phase });
 		} finally {
-			if (this.phase !== "completed" && this.phase !== "stopped") {
-				this.phase = this.#stopRequested ? "stopped" : "completed";
-				this.endedAt = Date.now();
-				this.#emit({ type: "phase", phase: this.phase });
-			}
+			// Every exit path above leaves the phase completed or stopped.
 			this.#resolveRun?.();
 		}
 	}
@@ -385,23 +384,13 @@ export class DiscussionEngine {
 		return { type: "done" };
 	}
 
-	async #execute(step: Step): Promise<StepResult> {
-		switch (step.type) {
-			case "agent":
-				return this.#stepAgent(step.index);
-			case "notes":
-				return this.#stepNotes();
-			case "report":
-				return this.#stepReport();
-			case "review":
-				return this.#stepReview(step.index);
-			case "revision":
-				return this.#stepRevision();
-			case "newPass":
-				return this.#stepNewPass();
-			default:
-				return "ok";
-		}
+	async #execute(step: Exclude<Step, { type: "done" }>): Promise<StepResult> {
+		if (step.type === "agent") return this.#stepAgent(step.index);
+		if (step.type === "notes") return this.#stepNotes();
+		if (step.type === "report") return this.#stepReport();
+		if (step.type === "review") return this.#stepReview(step.index);
+		if (step.type === "revision") return this.#stepRevision();
+		return this.#stepNewPass();
 	}
 
 	async #stepAgent(index: number): Promise<StepResult> {
@@ -409,6 +398,7 @@ export class DiscussionEngine {
 		if (!participant) return "ok";
 		const runtime = this.runtime.get(participant.id);
 		if (!runtime) return "ok";
+		const epoch = this.#steerEpoch;
 		const pair = discussantPrompt(participant, this.config.participants, this.messages, this.#topicText());
 		const outcome = await this.#runTurn({
 			participantId: participant.id,
@@ -420,19 +410,20 @@ export class DiscussionEngine {
 			maxTokens: this.config.settings.maxOutputTokens,
 		});
 		if (outcome.status === "aborted") return "aborted";
+		const steered = epoch !== this.#steerEpoch;
 		const failed = outcome.status === "error";
 		let text = "";
 		if (failed) {
 			runtime.status = "error";
 			runtime.error = outcome.error;
-			runtime.quorum = false;
+			runtime.quorum = steered ? null : false;
 			this.#consecutiveErrors++;
 		} else {
 			const parsed = parseQuorum(outcome.text);
 			text = parsed.text;
 			runtime.status = "idle";
 			runtime.error = undefined;
-			runtime.quorum = parsed.vote;
+			runtime.quorum = steered ? null : parsed.vote;
 			this.#consecutiveErrors = 0;
 			this.#accumulate(runtime, outcome.usage);
 		}
@@ -544,6 +535,7 @@ export class DiscussionEngine {
 		if (!participant) return "ok";
 		const runtime = this.runtime.get(participant.id);
 		if (!runtime) return "ok";
+		const epoch = this.#steerEpoch;
 		const pair = reviewPrompt(participant, this.messages, this.#topicText(), this.report, this.reportVersion);
 		const outcome = await this.#runTurn({
 			participantId: participant.id,
@@ -572,6 +564,12 @@ export class DiscussionEngine {
 		this.#consecutiveErrors = 0;
 		this.#accumulate(runtime, outcome.usage);
 		const { text, approved } = parseApproval(outcome.text);
+		if (approved && epoch !== this.#steerEpoch) {
+			// Reviewed before the steer: the verdict is void, so ask again next pass.
+			runtime.status = "idle";
+			this.#reviewIndex++;
+			return "ok";
+		}
 		if (approved) {
 			runtime.approved = true;
 			runtime.status = "idle";
