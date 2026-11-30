@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P1
 - **Type:** Feature / UX
-- **Status:** Blocked — depends on 18
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `2cda445`
 - **Area:** `src/core/types.ts`, `src/core/engine.ts`, `src/ui/discussion/screen.ts`, `src/ui/discussion/agent-log.ts`, `src/core/export.ts`
 - **Source:** "see tool calls, currently we can't see each tool call"
 - **Found:** 2026-11-30
@@ -62,3 +63,13 @@ There is nothing to show today because the engine never runs tools (ticket 18). 
 - Blocked by 18 (runtime and data model).
 - Ticket 26 (file history) can reuse `toolCalls` to drive the sidebar; keep the edit journal derived from the same records.
 - Ticket 16 (writer sequence) should use the same inline block conventions for notes/report events.
+
+## Resolution (2026-11-30)
+
+- Engine tracks `liveToolCalls` and emits `tool_start`/`tool_end`; live events are excluded from snapshot saves.
+- Committed `toolCalls` render inline in the transcript and agent log with running/ok/error states, redacted arguments, and capped previews; the details pane gains a tools line.
+- Export includes tool sections plus participant/writer policy, and prompts never leak tool records.
+- Four tool goldens plus an updated details golden and behavior tests.
+- Accepted limits: agent-log args/output are bounded previews (persisted output capped at 4 KiB); inputs remain raw in snapshots with redaction applied only on display/export; inline-backtick argument edge in export.
+
+Verification: verifier PASS; `bun test` 332 pass / 0 fail; `bun run typecheck` clean; engine, export, tool-preview, and tool-call at 100.00% lines and functions; no `any`/new `as` in production changes.

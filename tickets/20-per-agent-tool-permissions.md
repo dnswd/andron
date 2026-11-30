@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P1
 - **Type:** Feature
-- **Status:** Blocked — depends on 18
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `b1c269a`
 - **Area:** `src/core/types.ts`, `src/adapters/config-store.ts`, `src/ui/setup/agent-form.ts`, `src/core/engine.ts`
 - **Source:** "enable disable tool per agent"
 - **Found:** 2026-11-30
@@ -63,3 +64,12 @@ Participants have no tool configuration. Once the runtime exists (ticket 18), ea
 
 - Blocked by 18 and the tool catalog (21–25). The UI can land before the tools exist if unavailable entries are clearly disabled.
 - Security: per-agent permissions are not a sandbox; shell/browser still run on the host. Do not imply isolation.
+
+## Resolution (2026-11-30)
+
+- Participant `tools` allowlists are built from the runner's `ToolSpec`s (read-only catalog), with a Tools field and multi-select picker in the setup form.
+- Editing preserves the existing allowlist, filters unknown/duplicate entries against the catalog, and omits an empty selection; config is filtered on load.
+- Restored/completed sessions keep their historical policy, and the writer form remains tool-less by runtime design.
+- Writer tool permissions are deferred to ticket 28; unavailable configured tools are silently dropped at request time (the engine resolves only known specs), and historical config may carry into a new setup until load filtering runs.
+
+Verification: verifier PASS; `bun test` 332 pass / 0 fail; `bun run typecheck` clean; core/tools/tool-picker at 100.00% lines and functions; no `any`/new `as` in production changes.
