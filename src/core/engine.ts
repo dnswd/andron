@@ -428,12 +428,9 @@ export class DiscussionEngine {
 			this.#accumulate(runtime, outcome.usage);
 		}
 		this.#currentIndex++;
-		if (this.#currentIndex >= this.config.participants.length) {
-			this.round++;
-			this.#emit({ type: "round", round: this.round });
-		}
+		const roundComplete = this.#currentIndex >= this.config.participants.length;
+		if (roundComplete) this.round++;
 		if (failed) {
-			this.#notice("warning", `${participant.name} failed: ${outcome.error}`);
 			this.#pushMessage({
 				role: "system",
 				authorId: null,
@@ -441,7 +438,7 @@ export class DiscussionEngine {
 				kind: "system",
 				content: `${participant.name} could not respond: ${outcome.error}`,
 			});
-			if (this.#consecutiveErrors >= 3) throw new Error("Three consecutive model failures; stopping session");
+			this.#notice("warning", `${participant.name} failed: ${outcome.error}`);
 		} else {
 			this.#pushMessage({
 				role: "agent",
@@ -453,6 +450,8 @@ export class DiscussionEngine {
 			});
 			this.#emit({ type: "participant", participantId: participant.id });
 		}
+		if (roundComplete) this.#emit({ type: "round", round: this.round });
+		if (failed && this.#consecutiveErrors >= 3) throw new Error("Three consecutive model failures; stopping session");
 		return "ok";
 	}
 

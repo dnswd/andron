@@ -417,6 +417,97 @@ describe("DiscussionEngine", () => {
 		expect(engine.runtime.get("ada")?.status).toBe("idle");
 	});
 
+	test("round snapshots include the completed speaker's message", async () => {
+		const runner = new ScriptedRunner([
+			ok("ADA_ANSWER\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB_ANSWER\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+		const roundSnapshots: PersistedSessionState[] = [];
+		engine.subscribe((event) => {
+			if (event.type === "round") roundSnapshots.push(engine.snapshot());
+		});
+
+		await engine.start();
+
+		const snapshot = roundSnapshots[0];
+		expect(roundSnapshots).toHaveLength(1);
+		expect(snapshot?.round).toBe(1);
+		expect(snapshot?.currentIndex).toBe(2);
+		expect(snapshot?.runtime.bob?.quorum).toBe(true);
+		expect(snapshot?.messages.map((entry) => entry.authorName)).toEqual(["You", "Ada", "Bob"]);
+	});
+
+	test("resuming from a round snapshot keeps the final speaker's reply", async () => {
+		const runner = new ScriptedRunner([
+			ok("ADA_ANSWER\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB_ANSWER\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES_ROUND_ONE"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+		const roundSnapshots: PersistedSessionState[] = [];
+		engine.subscribe((event) => {
+			if (event.type === "round") roundSnapshots.push(engine.snapshot());
+		});
+
+		await engine.start();
+
+		const saved = roundSnapshots[0];
+		if (!saved) throw new Error("expected a round snapshot");
+
+		const resumeRunner = new ScriptedRunner([
+			ok("NOTES_ROUND_TWO"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const resumed = new DiscussionEngine(config(), resumeRunner, saved);
+		await resumed.resume();
+
+		expect(resumeRunner.requests[0]?.kind).toBe("notes");
+		expect(resumeRunner.requests[0]?.prompt).toContain("BOB_ANSWER");
+		expect(resumed.messages.filter((entry) => entry.content.includes("BOB_ANSWER"))).toHaveLength(1);
+		expect(resumed.phase).toBe("completed");
+	});
+
+	test("round snapshots include a failed speaker's system message", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			{ status: "error", error: "BOOM" },
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("<APPROVED>"),
+		]);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 2 } }),
+			runner,
+		);
+		const roundSnapshots: PersistedSessionState[] = [];
+		engine.subscribe((event) => {
+			if (event.type === "round") roundSnapshots.push(engine.snapshot());
+		});
+
+		await engine.start();
+
+		const snapshot = roundSnapshots[0];
+		expect(snapshot?.round).toBe(1);
+		expect(snapshot?.currentIndex).toBe(2);
+		expect(snapshot?.runtime.bob?.quorum).toBe(false);
+		expect(
+			snapshot?.messages.some(
+				(entry) => entry.authorName === "System" && entry.content.includes("Bob could not respond: BOOM"),
+			),
+		).toBe(true);
+	});
+
 	test("three consecutive model failures stop the session", async () => {
 		const error = { status: "error" as const, error: "BOOM" };
 		const runner = new ScriptedRunner([
