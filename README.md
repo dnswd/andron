@@ -63,7 +63,7 @@ A `⎘` marks file-linked prompts and `✎` marks inline prompts in the setup ro
 
 ### Discussion screen
 
-Wide terminals show the participant roster beside the transcript. The current speaker is called out with a spinner and a highlighted row; quorum votes, report approvals, token usage, elapsed time, and cost update live.
+Wide terminals show the participant roster beside the transcript. The current speaker is called out with a spinner and a highlighted row; quorum votes, report approvals, token usage, elapsed time, and cost update live. During reporting the roster also shows the turn order (`Minutes → Ada → Minutes → Bob`) with the current actor highlighted.
 
 ```
 ◈ ANDRON ⠹ discussion · round 2 · quorum 1/3 · report v1      03:12 · 42.1k tok · $0.0812
@@ -137,10 +137,12 @@ Returning to the session list from a run (`ctrl+q` → `r`) preserves the sessio
 1. `discussion` — participants answer in creation order over the public transcript, each ending with `<QUORUM>TRUE</QUORUM>` or `<QUORUM>FALSE</QUORUM>`.
 2. A round ends early as soon as every participant's latest vote is `TRUE`: remaining speakers are skipped and their votes from the previous round stand. Otherwise the round runs through every participant. The Minutes writer then updates private notes for the completed (possibly partial) round, never shown to participants.
 3. A round where every participant's latest vote is `TRUE` moves to `reporting`; a round cap forces the report with a warning. Quorum means every participant's latest declared view is positive — a speaker skipped by an early exit may not have seen the newest turns. The UI notice reports how many speakers completed the partial round.
-4. `reporting` — the Minutes writer drafts v1, then for each participant:
-   - approve with `<APPROVED>` → the approval counts for the current draft;
-   - otherwise the Minutes writer revises immediately, approves are cleared, and the next participant reviews the new draft.
-5. The session completes when every participant approves the same draft. A pass cap finalizes the latest draft with a warning.
+4. `reporting` — the Minutes writer drafts v1, then each participant reviews the current draft in creation order and the Minutes writer takes a verification/revision turn immediately after every review:
+   - approve with `<APPROVED>` → the Minutes writer verifies and normally returns the draft verbatim; the approval stands.
+   - reject → the Minutes writer revises the draft from the feedback.
+   A revision that changes the draft increments the version and clears all approvals (with a visible notice when the triggering review had approved). A no-op revision preserves approvals and creates no version.
+   Draft v1 and each revision appear in the transcript as summary cards with a `ctrl+r` report / `ctrl+t` agent-log hint; the full text stays in the report pane and writer log.
+5. The session completes when every participant approved the same unchanged draft; the final post-approval writer verification is what closes the pass. A pass cap finalizes the latest draft with a warning.
 
 Participant failure handling: each turn retries once; a failed participant abstains for that turn. Three consecutive failures stop the session with an error.
 

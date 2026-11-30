@@ -1,0 +1,24 @@
+◈ ANDRON · ⠋ reporting · round 2 · quorum 2/2 · report v1                 1:02:03 · 3.8k tok · $0.02
+  Design a zero-downtime multi-region migration plan
+── PARTICIPANTS ────────────────│
+2/2 quorum · 3.8k tok           │Bob · discussion · 14:02
+ ● Ada  ✓ report Q              │ A dual-write window sounds safer than it is without idempotency
+    model-1 · low               │ keys. I would rather freeze one write path, verify the lag, and
+    2.0k tok · $0.01            │ only then flip reads and retire the old writer in a second step.
+▸⠋ Bob  Q                       │
+    model-2 · low               │Minutes · report · 14:02
+    1.3k tok · $0.0071          │ Draft v1 ready — 6 lines.
+  Minutes → Ada → Minutes → Bob │  ctrl+r report · ctrl+t agent log
+                                │
+── MINUTES ─────────────────────│Ada · review · 14:02
+● Minutes                       │ Approved report v1.
+    fixture/model-mom · report …│
+    500 tok · $0.0042           │Minutes · revision · 14:02
+                                │ Reviewed after Ada's approval — no changes.
+tab roster · ctrl+n notes · ctr…│  ctrl+r report · ctrl+t agent log
+                                │
+                                │⠋ Bob thinking…
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+╰─ ▏                                          Steer the discussion…  enter sends · ctrl+j newline ─╯
+
+tab roster · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r report · ctrl+s export · ctrl+…

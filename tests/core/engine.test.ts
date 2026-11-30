@@ -172,7 +172,9 @@ describe("DiscussionEngine", () => {
 			ok("NOTES_ONE"),
 			ok("REPORT_ONE"),
 			ok("<APPROVED>"),
+			ok("REPORT_ONE"),
 			ok("<APPROVED>"),
+			ok("REPORT_ONE"),
 		]);
 		const engine = new DiscussionEngine(config(), runner);
 
@@ -191,7 +193,9 @@ describe("DiscussionEngine", () => {
 			"notes",
 			"report",
 			"review",
+			"revision",
 			"review",
+			"revision",
 		]);
 		expect(runner.requests.map((request) => request.participantId)).toEqual([
 			"ada",
@@ -199,11 +203,19 @@ describe("DiscussionEngine", () => {
 			"mom",
 			"mom",
 			"ada",
+			"mom",
 			"bob",
+			"mom",
 		]);
 		expect(runner.requests[1]?.prompt).not.toContain("ADA_SECRET");
 		expect(runner.requests[4]?.prompt).not.toContain("ADA_SECRET");
 		expect(runner.requests[4]?.prompt).not.toContain("BOB_SECRET");
+		expect(engine.messages.filter((entry) => entry.authorId === "mom").map((entry) => entry.content)).toEqual([
+			"Draft v1 ready — 1 lines.",
+			"Reviewed after Ada's approval — no changes.",
+			"Reviewed after Bob's approval — no changes.",
+		]);
+		expect(runner.requests.at(-1)?.kind).toBe("revision");
 	});
 
 	test("interleaves revisions and requires a clean approval pass", async () => {
@@ -215,7 +227,9 @@ describe("DiscussionEngine", () => {
 			ok("fix section two"),
 			ok("REPORT_V2"),
 			ok("<APPROVED>"),
+			ok("REPORT_V2"),
 			ok("<APPROVED>"),
+			ok("REPORT_V2"),
 		]);
 		const engine = new DiscussionEngine(config(), runner);
 
@@ -233,10 +247,172 @@ describe("DiscussionEngine", () => {
 			"review",
 			"revision",
 			"review",
+			"revision",
 			"review",
+			"revision",
 		]);
-		expect(engine.momUsage).toEqual({ input: 30, output: 15, total: 45, cost: 0.003, turns: 3 });
-		expect(engine.totalUsage).toEqual({ input: 80, output: 40, total: 120, cost: 0.008, turns: 8 });
+		expect(engine.momUsage).toEqual({ input: 50, output: 25, total: 75, cost: 0.005, turns: 5 });
+		expect(engine.totalUsage).toEqual({ input: 100, output: 50, total: 150, cost: 0.01, turns: 10 });
+	});
+
+	test("an approval then writer change clears approvals and needs another pass", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT_V1"),
+			ok("<APPROVED>"),
+			ok("REPORT_V2"),
+			ok("<APPROVED>"),
+			ok("REPORT_V2"),
+			ok("<APPROVED>"),
+			ok("REPORT_V2"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+		const notices: string[] = [];
+		engine.subscribe((event) => {
+			if (event.type === "notice") notices.push(event.text);
+		});
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(engine.report).toBe("REPORT_V2");
+		expect(engine.reportVersion).toBe(2);
+		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
+		expect(notices).toContain("Writer changed the draft after an approval; approvals reset.");
+		expect(
+			runner.requests.filter((request) => request.kind === "review").map((request) => request.participantId),
+		).toEqual(["ada", "bob", "ada"]);
+		expect(engine.messages.some((entry) => entry.content === "Draft v2 after Ada — +1/−1 lines.")).toBe(true);
+	});
+
+	test("an approval-triggered revision failure keeps the approval and completes", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			{ status: "error", error: "VERIFY_DOWN" },
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+		const warnings: string[] = [];
+		engine.subscribe((event) => {
+			if (event.type === "notice" && event.level === "warning") warnings.push(event.text);
+		});
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(engine.reportVersion).toBe(1);
+		expect([...engine.approved].sort()).toEqual(["ada", "bob"]);
+		expect(warnings.some((text) => text.includes("could not verify the report after Bob's approval"))).toBe(true);
+	});
+
+	test("a rejection-triggered revision failure stops the session", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("fix it"),
+			{ status: "error", error: "REVISE_DOWN" },
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("stopped");
+		expect(engine.messages.some((entry) => entry.content.includes("failed to revise the report: REVISE_DOWN"))).toBe(
+			true,
+		);
+	});
+
+	test("resumes mid-revision without repeating the review", async () => {
+		const snapshot: PersistedSessionState = {
+			version: 1,
+			id: "mid-revision",
+			cwd: process.cwd(),
+			savedAt: Date.now(),
+			config: config(),
+			phase: "reporting",
+			round: 1,
+			messages: [
+				message({ role: "user", authorId: null, authorName: "You", content: "TOPIC" }),
+				message({ id: 2, authorId: "ada", authorName: "Ada", content: "ADA" }),
+				message({ id: 3, authorId: "bob", authorName: "Bob", content: "BOB" }),
+				message({ id: 4, authorId: "bob", authorName: "Bob", kind: "review", content: "Approved report v1." }),
+			],
+			notes: "NOTES",
+			notesHistory: [{ round: 1, text: "NOTES" }],
+			report: "REPORT",
+			reportVersion: 1,
+			reportHistory: [{ version: 1, text: "REPORT", timestamp: 1 }],
+			currentIndex: 2,
+			reviewIndex: 1,
+			pass: 0,
+			approved: ["ada", "bob"],
+			pendingRevision: {
+				reviewerId: "bob",
+				reviewerName: "Bob",
+				feedback: "",
+				approved: true,
+				reviewerIndex: 1,
+			},
+			pendingReportDraft: false,
+			quorumReached: true,
+			momUsage: emptyUsage(),
+			runtime: {
+				ada: { quorum: true, approved: true, usage: emptyUsage() },
+				bob: { quorum: true, approved: true, usage: emptyUsage() },
+			},
+			startedAt: 1,
+			endedAt: null,
+		};
+		const runner = new ScriptedRunner([ok("REPORT")]);
+		const engine = new DiscussionEngine(config(), runner, snapshot);
+
+		await engine.resume();
+
+		expect(runner.requests.map((request) => request.kind)).toEqual(["revision"]);
+		expect(engine.reportVersion).toBe(1);
+		expect(engine.phase).toBe("completed");
+		expect(engine.messages.filter((entry) => entry.kind === "review")).toHaveLength(1);
+		expect(engine.messages.filter((entry) => entry.content.includes("no changes"))).toHaveLength(1);
+	});
+
+	test("counts shared lines and records no-op revisions after feedback", async () => {
+		const warnings: string[] = [];
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("LINE1\nLINE2"),
+			ok("fix it"),
+			ok("LINE1\nLINE3"),
+			ok("fix it again"),
+			ok("LINE1\nLINE3"),
+		]);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 1 } }),
+			runner,
+		);
+		engine.subscribe((event) => {
+			if (event.type === "notice" && event.level === "warning") warnings.push(event.text);
+		});
+
+		await engine.start();
+
+		expect(engine.report).toBe("LINE1\nLINE3");
+		expect(engine.reportVersion).toBe(2);
+		expect(engine.messages.some((entry) => entry.content === "Draft v2 after Ada — +1/−1 lines.")).toBe(true);
+		expect(engine.messages.some((entry) => entry.content === "Reviewed after Bob's feedback — no changes.")).toBe(
+			true,
+		);
+		expect(warnings.some((text) => text.includes("Report pass cap"))).toBe(true);
 	});
 
 	test("treats a reviewer correction containing the literal approval token as a revision request", async () => {
@@ -248,7 +424,9 @@ describe("DiscussionEngine", () => {
 			ok("Section two is wrong; I cannot write <APPROVED> here."),
 			ok("REPORT_V2"),
 			ok("<APPROVED>"),
+			ok("REPORT_V2"),
 			ok("<APPROVED>"),
+			ok("REPORT_V2"),
 		]);
 		const engine = new DiscussionEngine(config(), runner);
 
@@ -265,7 +443,9 @@ describe("DiscussionEngine", () => {
 			"review",
 			"revision",
 			"review",
+			"revision",
 			"review",
+			"revision",
 		]);
 		expect(
 			runner.requests.some((request) => request.kind === "revision" && request.prompt.includes("Section two is wrong")),
@@ -283,7 +463,9 @@ describe("DiscussionEngine", () => {
 				ok("NOTES_ROUND_TWO"),
 				ok("REPORT"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 			],
 			{ 0: gate.promise },
 		);
@@ -315,7 +497,9 @@ describe("DiscussionEngine", () => {
 				ok("NOTES_ROUND_TWO"),
 				ok("REPORT"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 			],
 			{ 0: gate.promise },
 		);
@@ -356,7 +540,9 @@ describe("DiscussionEngine", () => {
 				ok("REPORT"),
 				ok("<APPROVED>"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 			],
 			{ 4: gate.promise },
 		);
@@ -385,11 +571,15 @@ describe("DiscussionEngine", () => {
 			"report",
 			"review",
 			"review",
+			"revision",
 			"review",
+			"revision",
 		]);
 		expect(runner.requests[5]?.prompt).toContain("NEW_DIRECTION");
-		expect(runner.requests[6]?.participantId).toBe("ada");
+		expect(runner.requests[6]?.participantId).toBe("mom");
 		expect(runner.requests[6]?.prompt).toContain("NEW_DIRECTION");
+		expect(runner.requests[7]?.participantId).toBe("ada");
+		expect(runner.requests[7]?.prompt).toContain("NEW_DIRECTION");
 	});
 
 	test("interrupt steering aborts the in-flight turn and re-runs the same speaker", async () => {
@@ -399,7 +589,9 @@ describe("DiscussionEngine", () => {
 			ok("NOTES"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3, steerBehavior: "interrupt" } }),
@@ -424,7 +616,9 @@ describe("DiscussionEngine", () => {
 			ok("NOTES"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 2 } }),
@@ -446,7 +640,9 @@ describe("DiscussionEngine", () => {
 			ok("NOTES"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(config(), runner);
 		const roundSnapshots: PersistedSessionState[] = [];
@@ -471,7 +667,9 @@ describe("DiscussionEngine", () => {
 			ok("NOTES_ROUND_ONE"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(config(), runner);
 		const roundSnapshots: PersistedSessionState[] = [];
@@ -488,7 +686,9 @@ describe("DiscussionEngine", () => {
 			ok("NOTES_ROUND_TWO"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const resumed = new DiscussionEngine(config(), resumeRunner, saved);
 		await resumed.resume();
@@ -506,7 +706,9 @@ describe("DiscussionEngine", () => {
 			ok("NOTES"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 2 } }),
@@ -541,8 +743,11 @@ describe("DiscussionEngine", () => {
 			ok("NOTES_R2"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(config({ participants: [ada, bob, cy] }), runner);
 		const notices: string[] = [];
@@ -580,8 +785,11 @@ describe("DiscussionEngine", () => {
 			ok("NOTES_R2"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(
 			config({
@@ -622,8 +830,11 @@ describe("DiscussionEngine", () => {
 				ok("NOTES_R3"),
 				ok("REPORT"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 			],
 			{ 3: gate.promise },
 		);
@@ -665,8 +876,11 @@ describe("DiscussionEngine", () => {
 			ok("NOTES_R2"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(config({ participants: [ada, bob, cy] }), runner);
 		const roundSnapshots: PersistedSessionState[] = [];
@@ -688,8 +902,11 @@ describe("DiscussionEngine", () => {
 			ok("NOTES_R2"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const resumed = new DiscussionEngine(config({ participants: [ada, bob, cy] }), resumeRunner, saved);
 		await resumed.resume();
@@ -753,7 +970,9 @@ describe("DiscussionEngine", () => {
 			{ status: "error", error: "NOTES_DOWN" },
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(config(), runner);
 
@@ -762,7 +981,7 @@ describe("DiscussionEngine", () => {
 		expect(engine.phase).toBe("completed");
 		expect(engine.notes).toBe("");
 		expect(engine.report).toBe("REPORT");
-		expect(engine.momUsage).toEqual({ input: 10, output: 5, total: 15, cost: 0.001, turns: 1 });
+		expect(engine.momUsage).toEqual({ input: 30, output: 15, total: 45, cost: 0.003, turns: 3 });
 	});
 
 	test("report draft failure stops the session with a visible message", async () => {
@@ -789,7 +1008,8 @@ describe("DiscussionEngine", () => {
 			ok("REPORT_V1"),
 			ok("fix it"),
 			ok("REPORT_V2"),
-			ok("<APPROVED>"),
+			ok("fix it again"),
+			ok("REPORT_V3"),
 		]);
 		const engine = new DiscussionEngine(
 			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 1 } }),
@@ -802,7 +1022,8 @@ describe("DiscussionEngine", () => {
 		await engine.start();
 
 		expect(engine.phase).toBe("completed");
-		expect(engine.report).toBe("REPORT_V2");
+		expect(engine.report).toBe("REPORT_V3");
+		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2, 3]);
 		expect(warnings.some((text) => text.includes("Report pass cap"))).toBe(true);
 	});
 
@@ -827,7 +1048,9 @@ describe("DiscussionEngine", () => {
 			ok("NOTES"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(config(), runner);
 		await engine.start();
@@ -845,9 +1068,9 @@ describe("DiscussionEngine", () => {
 		expect([...snapshot.approved].sort()).toEqual(["ada", "bob"]);
 		expect(snapshot.runtime.ada?.usage.turns).toBe(2);
 		expect(snapshot.runtime.ada?.usage.total).toBe(30);
-		expect(snapshot.momUsage).toEqual({ input: 20, output: 10, total: 30, cost: 0.002, turns: 2 });
+		expect(snapshot.momUsage).toEqual({ input: 40, output: 20, total: 60, cost: 0.004, turns: 4 });
 		expect(restored.momUsage).toEqual(snapshot.momUsage);
-		expect(restored.totalUsage).toEqual({ input: 60, output: 30, total: 90, cost: 0.006, turns: 6 });
+		expect(restored.totalUsage).toEqual({ input: 80, output: 40, total: 120, cost: 0.008, turns: 8 });
 	});
 
 	test("unsubscribe detaches a listener while the session keeps running", async () => {
@@ -859,7 +1082,9 @@ describe("DiscussionEngine", () => {
 				ok("NOTES"),
 				ok("REPORT"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 				ok("<APPROVED>"),
+				ok("REPORT"),
 			],
 			{ 0: gate.promise },
 		);
@@ -938,13 +1163,15 @@ describe("DiscussionEngine", () => {
 			ok("NOTES"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = new DiscussionEngine(config(), runner);
 		await engine.start();
 
-		expect(engine.totalUsage).toEqual({ input: 60, output: 30, total: 90, cost: 0.006, turns: 6 });
-		expect(engine.momUsage).toEqual({ input: 20, output: 10, total: 30, cost: 0.002, turns: 2 });
+		expect(engine.totalUsage).toEqual({ input: 80, output: 40, total: 120, cost: 0.008, turns: 8 });
+		expect(engine.momUsage).toEqual({ input: 40, output: 20, total: 60, cost: 0.004, turns: 4 });
 		expect(engine.startedAt).toBeGreaterThan(0);
 		expect(engine.endedAt).toBeGreaterThanOrEqual(engine.startedAt);
 		expect(engine.elapsedMs).toBeGreaterThanOrEqual(0);
@@ -1020,15 +1247,18 @@ describe("DiscussionEngine", () => {
 			startedAt: 1,
 			endedAt: null,
 		};
-		const runner = new ScriptedRunner([ok("<APPROVED>")]);
+		const runner = new ScriptedRunner([ok("<APPROVED>"), ok("REPORT")]);
 		const engine = new DiscussionEngine(config(), runner, snapshot);
 
 		await engine.resume();
 
 		expect(engine.phase).toBe("completed");
-		expect(runner.requests).toHaveLength(1);
+		expect(engine.reportVersion).toBe(1);
+		expect(runner.requests).toHaveLength(2);
 		expect(runner.requests[0]?.participantId).toBe("bob");
 		expect(runner.requests[0]?.kind).toBe("review");
-		expect(engine.momUsage).toEqual({ input: 7, output: 3, total: 10, cost: 0.0005, turns: 1 });
+		expect(runner.requests[1]?.participantId).toBe("mom");
+		expect(runner.requests[1]?.kind).toBe("revision");
+		expect(engine.momUsage).toEqual({ input: 17, output: 8, total: 25, cost: 0.0015, turns: 2 });
 	});
 });

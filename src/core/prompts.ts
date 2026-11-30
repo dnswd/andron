@@ -199,6 +199,44 @@ export function revisionPrompt(
 	return { system, prompt };
 }
 
+/**
+ * Verify a report after an approval. The writer may only make strictly necessary
+ * corrections; returning the draft verbatim keeps the approval valid.
+ */
+export function approvalRevisionPrompt(
+	momName: string,
+	messages: readonly TranscriptMessage[],
+	topic: string,
+	report: string,
+	version: number,
+	reviewerName: string,
+	instructions?: string,
+): PromptPair {
+	const custom = instructions?.trim();
+	const system = [
+		...(custom ? ["WRITER INSTRUCTIONS", custom, ""] : []),
+		`You are ${momName}, the Minutes-of-Meeting writer.`,
+		`${reviewerName} approved the current report. Verify it and make only strictly necessary corrections for accuracy or completeness.`,
+		"If no correction is strictly necessary, return the current draft verbatim.",
+		"Output only the complete report in Markdown. No meta-commentary.",
+	].join("\n");
+
+	const prompt = [
+		`TOPIC\n${topic.trim()}`,
+		"",
+		"TRANSCRIPT",
+		renderTranscript(messages),
+		"",
+		`CURRENT REPORT (draft v${version}, approved by ${reviewerName})`,
+		report.trim(),
+		"",
+		"Return the current draft verbatim unless a correction is strictly necessary.",
+		`If you change it, produce the complete report as draft v${version + 1}.`,
+	].join("\n");
+
+	return { system, prompt };
+}
+
 const QUORUM_TAG_LINE = /^<QUORUM>\s*(TRUE|FALSE)\s*<\/QUORUM>$/i;
 const QUORUM_PLAIN_LINE = /^QUORUM\s*[:\-]?\s*(TRUE|FALSE)$/i;
 

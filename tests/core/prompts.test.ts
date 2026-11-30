@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	approvalRevisionPrompt,
 	discussantPrompt,
 	notesPrompt,
 	parseApproval,
@@ -114,6 +115,10 @@ describe("prompt isolation", () => {
 		["notes", () => notesPrompt("Minutes", transcript, "TOPIC", "", 1, "WRITER_MARKER")],
 		["report", () => reportDraftPrompt("Minutes", transcript, "TOPIC", "NOTES", true, "WRITER_MARKER")],
 		["revision", () => revisionPrompt("Minutes", transcript, "TOPIC", "REPORT", 1, "Ada", "FIX", "WRITER_MARKER")],
+		[
+			"approval revision",
+			() => approvalRevisionPrompt("Minutes", transcript, "TOPIC", "REPORT", 1, "Ada", "WRITER_MARKER"),
+		],
 	] as const;
 
 	test.each(builders)("%s prompt never contains another agent's reasoning", (_name, build) => {
@@ -161,5 +166,25 @@ describe("prompt isolation", () => {
 		expect(pair.prompt).toContain("USER STEERING");
 		expect(pair.prompt).toContain("STEER_DIRECTIVE");
 		expect(pair.prompt).toContain("draft v2");
+	});
+
+	test("approval revision prompt asks for a verbatim no-op and omits corrections", () => {
+		const pair = approvalRevisionPrompt("Minutes", transcript, "TOPIC", "REPORT_BODY", 2, "Ada", "WRITER_MARKER");
+
+		expect(pair.system).toContain("WRITER_MARKER");
+		expect(pair.system).toContain("verbatim");
+		expect(pair.system).toContain("strictly necessary");
+		expect(pair.prompt).toContain("approved by Ada");
+		expect(pair.prompt).toContain("REPORT_BODY");
+		expect(pair.prompt).toContain("verbatim");
+		expect(pair.prompt).not.toContain("FEEDBACK FROM");
+	});
+
+	test("feedback revision prompt keeps the reviewer corrections", () => {
+		const pair = revisionPrompt("Minutes", transcript, "TOPIC", "REPORT_BODY", 2, "Ada", "FIX_SECTION_TWO");
+
+		expect(pair.prompt).toContain("FEEDBACK FROM Ada");
+		expect(pair.prompt).toContain("FIX_SECTION_TWO");
+		expect(pair.system).not.toContain("verbatim");
 	});
 });

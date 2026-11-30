@@ -19,7 +19,8 @@ import {
 import { DiscussionScreen, scrollViewByWheel, WHEEL_SCROLL_LINES } from "../../src/ui/discussion/screen.ts";
 
 /**
- * Golden renders live under `tests/ui/golden/mouse-scroll/`.
+ * Golden renders live under `tests/ui/golden/mouse-scroll/` and
+ * `tests/ui/golden/reporting/`.
  *
  * Normalization: strip ANSI escape sequences (SGR colors, cursor moves) and
  * trailing spaces, then append one newline. Raw text, layout, wrapping, and
@@ -29,6 +30,7 @@ import { DiscussionScreen, scrollViewByWheel, WHEEL_SCROLL_LINES } from "../../s
  *   UPDATE_GOLDENS=1 bun test tests/ui/mouse-scroll.test.ts
  */
 const GOLDEN_DIR = join(import.meta.dir, "golden", "mouse-scroll");
+const REPORTING_GOLDEN_DIR = join(import.meta.dir, "golden", "reporting");
 const WIDTH = 100;
 const ROWS = 24;
 const T0 = Date.UTC(2026, 0, 1, 14, 2);
@@ -179,11 +181,71 @@ function makeFixture(): Fixture {
 	return fixture;
 }
 
-async function checkGolden(name: string, lines: readonly string[]): Promise<void> {
+function makeReportingFixture(): Fixture {
+	const fake = new FakeTui();
+	const engine = new DiscussionEngine(makeConfig(), runner);
+	engine.phase = "reporting";
+	engine.round = 2;
+	engine.startedAt = T0;
+	const messages: TranscriptMessage[] = [
+		makeMessage({ id: 1, role: "user", authorId: null, authorName: "You", content: "TOPIC" }),
+		makeMessage({ id: 2, authorName: "Ada", content: LONG_A }),
+		makeMessage({ id: 3, authorId: "bob", authorName: "Bob", content: LONG_B }),
+		{
+			id: 4,
+			role: "mom",
+			authorId: "mom",
+			authorName: "Minutes",
+			kind: "report",
+			content: "Draft v1 ready — 6 lines.",
+			timestamp: T0,
+		},
+		makeMessage({ id: 5, authorId: "ada", authorName: "Ada", kind: "review", content: "Approved report v1." }),
+		{
+			id: 6,
+			role: "mom",
+			authorId: "mom",
+			authorName: "Minutes",
+			kind: "revision",
+			content: "Reviewed after Ada's approval — no changes.",
+			timestamp: T0,
+		},
+	];
+	engine.messages = messages;
+	engine.notes = notesFixture();
+	engine.notesHistory.push({ round: 1, text: notesFixture(), timestamp: T0 });
+	engine.report = REPORT;
+	engine.reportVersion = 1;
+	engine.reportHistory.push({ version: 1, text: REPORT, timestamp: T0 });
+	engine.approved.add("ada");
+	engine.runtime.set("ada", {
+		status: "idle",
+		quorum: true,
+		approved: true,
+		usage: { input: 1200, output: 800, total: 2000, cost: 0.0123, turns: 3 },
+	});
+	engine.runtime.set("bob", {
+		status: "idle",
+		quorum: true,
+		approved: false,
+		usage: { input: 900, output: 400, total: 1300, cost: 0.0071, turns: 2 },
+	});
+	engine.momUsage = { input: 300, output: 200, total: 500, cost: 0.0042, turns: 2 };
+	engine.current = { participantId: "bob", kind: "review" };
+	const screen = new DiscussionScreen(fake as unknown as TUI, engine, makeConfig(), {
+		onReturnToSetup: () => {},
+		onQuit: () => {},
+	});
+	const fixture = { screen, engine, fake };
+	fixtures.push(fixture);
+	return fixture;
+}
+
+async function checkGolden(name: string, lines: readonly string[], dir: string = GOLDEN_DIR): Promise<void> {
 	const actual = plain(lines);
-	const path = join(GOLDEN_DIR, `${name}.txt`);
+	const path = join(dir, `${name}.txt`);
 	if (process.env.UPDATE_GOLDENS === "1") {
-		await mkdir(GOLDEN_DIR, { recursive: true });
+		await mkdir(dir, { recursive: true });
 		await Bun.write(path, actual);
 		return;
 	}
@@ -356,6 +418,26 @@ describe("DiscussionScreen mouse scrolling", () => {
 
 		screen.handleInput(WHEEL_UP);
 		expect(plain(screen.render(WIDTH))).toBe(top);
+	});
+});
+
+describe("reporting display", () => {
+	test("shows summary cards and the reporting order without inlining the report", () => {
+		const { screen } = makeReportingFixture();
+		const rendered = screen.render(WIDTH);
+		const text = plain(rendered);
+
+		expect(text).toContain("Draft v1 ready — 6 lines.");
+		expect(text).toContain("Reviewed after Ada's approval — no changes.");
+		expect(text).toContain("ctrl+r report · ctrl+t agent log");
+		expect(text).toContain("Minutes → Ada → Minutes → Bob");
+		expect(text).not.toContain("Rehearse the cutover twice, then freeze one write path.");
+	});
+
+	test("reporting summary and order golden", async () => {
+		const { screen } = makeReportingFixture();
+		const rendered = screen.render(WIDTH);
+		await checkGolden("reporting-order", rendered, REPORTING_GOLDEN_DIR);
 	});
 });
 

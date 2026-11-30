@@ -204,12 +204,20 @@ function sanitizeReportHistory(value: unknown): ReportVersion[] | null {
 	return history;
 }
 
-function sanitizeFeedback(value: unknown): ReportFeedback | null {
+function sanitizeFeedback(value: unknown, fallbackReviewerIndex: number): ReportFeedback | null {
 	if (!isRecord(value)) return null;
-	const { reviewerId, reviewerName, feedback } = value;
+	const { reviewerId, reviewerName, feedback, approved, reviewerIndex } = value;
 	if (typeof reviewerId !== "string" || typeof reviewerName !== "string") return null;
 	if (typeof feedback !== "string") return null;
-	return { reviewerId, reviewerName, feedback };
+	if (approved !== undefined && typeof approved !== "boolean") return null;
+	if (reviewerIndex !== undefined && !isFiniteNumber(reviewerIndex)) return null;
+	return {
+		reviewerId,
+		reviewerName,
+		feedback,
+		approved: typeof approved === "boolean" ? approved : false,
+		reviewerIndex: isFiniteNumber(reviewerIndex) ? reviewerIndex : fallbackReviewerIndex,
+	};
 }
 
 function sanitizeStringArray(value: unknown): string[] | null {
@@ -280,7 +288,8 @@ function sanitize(raw: unknown, cwd: string): PersistedSessionState | null {
 	if (!isFiniteNumber(raw.round)) return null;
 	if (!isFiniteNumber(raw.reportVersion)) return null;
 	if (!isFiniteNumber(raw.currentIndex)) return null;
-	if (!isFiniteNumber(raw.reviewIndex)) return null;
+	const reviewIndex = raw.reviewIndex;
+	if (!isFiniteNumber(reviewIndex)) return null;
 	if (!isFiniteNumber(raw.pass)) return null;
 	const endedAt = raw.endedAt;
 	if (endedAt !== null && !isFiniteNumber(endedAt)) return null;
@@ -298,7 +307,7 @@ function sanitize(raw: unknown, cwd: string): PersistedSessionState | null {
 	}
 	let pendingRevision: ReportFeedback | null = null;
 	if (raw.pendingRevision !== null) {
-		const parsed = sanitizeFeedback(raw.pendingRevision);
+		const parsed = sanitizeFeedback(raw.pendingRevision, reviewIndex);
 		if (!parsed) return null;
 		pendingRevision = parsed;
 	}
@@ -318,7 +327,7 @@ function sanitize(raw: unknown, cwd: string): PersistedSessionState | null {
 		reportVersion: raw.reportVersion,
 		reportHistory,
 		currentIndex: raw.currentIndex,
-		reviewIndex: raw.reviewIndex,
+		reviewIndex,
 		pass: raw.pass,
 		approved,
 		pendingRevision,

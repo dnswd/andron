@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { renderTopicWithAttachments } from "./mentions.ts";
 import type { TurnRunner } from "./turn-runner.ts";
 import {
+	approvalRevisionPrompt,
 	discussantPrompt,
 	notesPrompt,
 	parseApproval,
@@ -68,6 +69,35 @@ type TurnOutcome =
 	| { status: "ok"; text: string; thinking: string; usage: ModelUsage }
 	| { status: "aborted" }
 	| { status: "error"; error: string };
+
+/** Compare reports without treating CRLF or trailing whitespace as changes. */
+function normalizeReportText(text: string): string {
+	return text.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trimEnd();
+}
+
+function reportLines(text: string): string[] {
+	const normalized = normalizeReportText(text);
+	return normalized ? normalized.split("\n") : [];
+}
+
+function lineDiffStats(previous: string, next: string): { added: number; removed: number } {
+	const previousLines = reportLines(previous);
+	const nextLines = reportLines(next);
+	let previousRow = new Array<number>(nextLines.length + 1).fill(0);
+	for (const before of previousLines) {
+		const currentRow = new Array<number>(nextLines.length + 1).fill(0);
+		for (let index = 0; index < nextLines.length; index++) {
+			const after = nextLines[index] ?? "";
+			currentRow[index + 1] =
+				before === after
+					? (previousRow[index] ?? 0) + 1
+					: Math.max(previousRow[index + 1] ?? 0, currentRow[index] ?? 0);
+		}
+		previousRow = currentRow;
+	}
+	const common = previousRow[nextLines.length] ?? 0;
+	return { added: nextLines.length - common, removed: previousLines.length - common };
+}
 
 export class DiscussionEngine {
 	readonly config: SessionConfig;
@@ -551,6 +581,13 @@ export class DiscussionEngine {
 		this.#pass = 0;
 		this.approved.clear();
 		for (const runtime of this.runtime.values()) runtime.approved = false;
+		this.#pushMessage({
+			role: "mom",
+			authorId: "mom",
+			authorName: mom.name,
+			kind: "report",
+			content: `Draft v1 ready — ${reportLines(outcome.text).length} lines.`,
+		});
 		this.#emit({ type: "report", text: this.report, version: this.reportVersion });
 		this.#emit({ type: "approvals", ids: [] });
 		return "ok";
@@ -599,10 +636,16 @@ export class DiscussionEngine {
 			return "ok";
 		}
 		if (approved) {
-			runtime.approved = true;
 			runtime.status = "idle";
+			runtime.approved = true;
 			this.approved.add(participant.id);
-			this.#reviewIndex++;
+			this.#pendingRevision = {
+				reviewerId: participant.id,
+				reviewerName: participant.name,
+				feedback: text,
+				approved: true,
+				reviewerIndex: index,
+			};
 			this.#pushMessage({
 				role: "agent",
 				authorId: participant.id,
@@ -613,41 +656,56 @@ export class DiscussionEngine {
 			});
 			this.#emit({ type: "participant", participantId: participant.id });
 			this.#emit({ type: "approvals", ids: [...this.approved] });
-			if (this.approved.size >= this.config.participants.length) this.#finish();
 			return "ok";
 		}
 		runtime.status = "idle";
+		runtime.approved = false;
+		this.approved.delete(participant.id);
+		const feedback = text || outcome.text;
 		this.#pendingRevision = {
 			reviewerId: participant.id,
 			reviewerName: participant.name,
-			feedback: text || outcome.text,
+			feedback,
+			approved: false,
+			reviewerIndex: index,
 		};
 		this.#pushMessage({
 			role: "agent",
 			authorId: participant.id,
 			authorName: participant.name,
 			kind: "review",
-			content: text || outcome.text,
+			content: feedback,
 			thinking: outcome.thinking || undefined,
 		});
 		this.#emit({ type: "participant", participantId: participant.id });
+		this.#emit({ type: "approvals", ids: [...this.approved] });
 		return "ok";
 	}
 
 	async #stepRevision(): Promise<StepResult> {
-		const feedback = this.#pendingRevision;
+		const pending = this.#pendingRevision;
 		const mom = this.config.mom;
-		if (!feedback || !mom) return "ok";
-		const pair = revisionPrompt(
-			mom.name,
-			this.messages,
-			this.#topicText(),
-			this.report,
-			this.reportVersion,
-			feedback.reviewerName,
-			feedback.feedback,
-			mom.systemPrompt,
-		);
+		if (!pending || !mom) return "ok";
+		const pair = pending.approved
+			? approvalRevisionPrompt(
+					mom.name,
+					this.messages,
+					this.#topicText(),
+					this.report,
+					this.reportVersion,
+					pending.reviewerName,
+					mom.systemPrompt,
+				)
+			: revisionPrompt(
+					mom.name,
+					this.messages,
+					this.#topicText(),
+					this.report,
+					this.reportVersion,
+					pending.reviewerName,
+					pending.feedback,
+					mom.systemPrompt,
+				);
 		const outcome = await this.#runTurn({
 			participantId: "mom",
 			kind: "revision",
@@ -658,29 +716,58 @@ export class DiscussionEngine {
 			maxTokens: Math.max(this.config.settings.maxOutputTokens, 8192),
 		});
 		if (outcome.status === "aborted") return "aborted";
-		if (outcome.status === "error") throw new Error(`Minutes writer failed to revise the report: ${outcome.error}`);
-		this.report = outcome.text;
-		this.reportVersion++;
+		if (outcome.status === "error") {
+			if (!pending.approved) throw new Error(`Minutes writer failed to revise the report: ${outcome.error}`);
+			this.#notice(
+				"warning",
+				`${mom.name} could not verify the report after ${pending.reviewerName}'s approval: ${outcome.error}`,
+			);
+			this.#pendingRevision = null;
+			this.#reviewIndex = pending.reviewerIndex + 1;
+			if (this.approved.size >= this.config.participants.length) this.#finish();
+			return "ok";
+		}
 		this.#accumulate(this.momUsage, outcome.usage);
-		this.reportHistory.push({
-			version: this.reportVersion,
-			text: outcome.text,
-			timestamp: Date.now(),
-			after: feedback.reviewerName,
-		});
-		this.approved.clear();
-		for (const runtime of this.runtime.values()) runtime.approved = false;
+		const changed = normalizeReportText(outcome.text) !== normalizeReportText(this.report);
 		this.#pendingRevision = null;
-		this.#reviewIndex++;
-		this.#pushMessage({
-			role: "mom",
-			authorId: "mom",
-			authorName: mom.name,
-			kind: "revision",
-			content: `Revised the report to v${this.reportVersion} after feedback from ${feedback.reviewerName}.`,
-		});
-		this.#emit({ type: "report", text: this.report, version: this.reportVersion });
-		this.#emit({ type: "approvals", ids: [] });
+		this.#reviewIndex = pending.reviewerIndex + 1;
+		if (changed) {
+			const previous = this.report;
+			this.report = outcome.text;
+			this.reportVersion++;
+			this.reportHistory.push({
+				version: this.reportVersion,
+				text: outcome.text,
+				timestamp: Date.now(),
+				after: pending.reviewerName,
+			});
+			this.approved.clear();
+			for (const runtime of this.runtime.values()) runtime.approved = false;
+			const { added, removed } = lineDiffStats(previous, outcome.text);
+			this.#pushMessage({
+				role: "mom",
+				authorId: "mom",
+				authorName: mom.name,
+				kind: "revision",
+				content: `Draft v${this.reportVersion} after ${pending.reviewerName} — +${added}/−${removed} lines.`,
+			});
+			this.#emit({ type: "report", text: this.report, version: this.reportVersion });
+			this.#emit({ type: "approvals", ids: [] });
+			if (pending.approved) {
+				this.#notice("info", "Writer changed the draft after an approval; approvals reset.");
+			}
+		} else {
+			this.#pushMessage({
+				role: "mom",
+				authorId: "mom",
+				authorName: mom.name,
+				kind: "revision",
+				content: pending.approved
+					? `Reviewed after ${pending.reviewerName}'s approval — no changes.`
+					: `Reviewed after ${pending.reviewerName}'s feedback — no changes.`,
+			});
+		}
+		if (!changed && this.approved.size >= this.config.participants.length) this.#finish();
 		return "ok";
 	}
 

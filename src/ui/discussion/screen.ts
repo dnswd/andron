@@ -526,6 +526,17 @@ export class DiscussionScreen implements Component {
 				lines.push(first, second, usage);
 			}
 		}
+		if (engine.phase === "reporting") {
+			const momName = this.#config.mom?.name ?? "Minutes";
+			const steps: Array<{ id: string; name: string }> = [];
+			for (const participant of this.#config.participants) {
+				steps.push({ id: "mom", name: momName }, { id: participant.id, name: participant.name });
+			}
+			const rendered = steps.map((step) =>
+				step.id === engine.current?.participantId ? theme.fg("accent", theme.bold(step.name)) : theme.fg("dim", step.name),
+			);
+			lines.push(fitLeft(`  ${rendered.join(theme.fg("dim", " → "))}`, width));
+		}
 		lines.push("");
 		lines.push(rule(theme, "MINUTES", width));
 		const mom = this.#config.mom;
@@ -655,12 +666,13 @@ export class DiscussionScreen implements Component {
 			message.quorum === true ? theme.fg("success", " · Q") : message.quorum === false ? theme.fg("dim", " · no Q") : "";
 		const header = `${theme.fg(color, theme.bold(name))} ${theme.fg("dim", `· ${label} · ${timestamp(message.timestamp)}`)}${quorum}`;
 		const thinking = message.thinking ? thinkingLines(message.thinking, width) : [];
-		const markdown = new Markdown(message.content, 1, 0, getMarkdownTheme()).render(width);
-		return [
-			truncateToWidth(header, width),
-			...thinking,
-			...markdown.map((line) => truncateToWidth(line, width)),
-		];
+		const reportCard = message.role === "mom" && (message.kind === "report" || message.kind === "revision");
+		const noChange = reportCard && message.content.includes("no changes");
+		const content = noChange ? theme.fg("dim", message.content) : message.content;
+		const markdown = new Markdown(content, 1, 0, getMarkdownTheme()).render(width);
+		const lines = [truncateToWidth(header, width), ...thinking, ...markdown.map((line) => truncateToWidth(line, width))];
+		if (reportCard) lines.push(truncateToWidth(theme.fg("dim", "  ctrl+r report · ctrl+t agent log"), width));
+		return lines;
 	}
 
 	#renderHints(width: number): string {

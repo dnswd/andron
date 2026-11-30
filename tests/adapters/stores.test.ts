@@ -214,6 +214,30 @@ const REJECTION_SCENES: RejectionScene[] = [
 		name: "pending revision without feedback",
 		damage: (raw) => { raw.pendingRevision = { reviewerId: "a", reviewerName: "Ada", feedback: 1 }; },
 	},
+	{
+		name: "pending revision with non-boolean approved",
+		damage: (raw) => {
+			raw.pendingRevision = {
+				reviewerId: "a",
+				reviewerName: "Ada",
+				feedback: "",
+				approved: "yes",
+				reviewerIndex: 0,
+			};
+		},
+	},
+	{
+		name: "pending revision with non-number reviewer index",
+		damage: (raw) => {
+			raw.pendingRevision = {
+				reviewerId: "a",
+				reviewerName: "Ada",
+				feedback: "",
+				approved: false,
+				reviewerIndex: "0",
+			};
+		},
+	},
 ];
 
 describe("session store", () => {
@@ -319,6 +343,28 @@ describe("session store", () => {
 		expect(restored?.momUsage).toEqual(emptyUsage());
 	});
 
+	test("defaults legacy pending revision fields", async () => {
+		const home = await tempHome();
+		const store = createSessionStore(home);
+		store.save(session({ id: "anchor" }));
+		await store.flush();
+		const folder = await sessionFolder(home);
+		const raw: Record<string, unknown> = { ...session({ id: "legacy-pending", reviewIndex: 1 }) };
+		raw.pendingRevision = { reviewerId: "ada", reviewerName: "Ada", feedback: "more detail" };
+		await writeFile(join(folder, "legacy-pending.json"), JSON.stringify(raw));
+
+		const listed = await store.list("/tmp/project-a");
+
+		const restored = listed.find((entry) => entry.id === "legacy-pending");
+		expect(restored?.pendingRevision).toEqual({
+			reviewerId: "ada",
+			reviewerName: "Ada",
+			feedback: "more detail",
+			approved: false,
+			reviewerIndex: 1,
+		});
+	});
+
 	test("migrates the legacy single-session file", async () => {
 		const home = await tempHome();
 		const legacy = session({ id: undefined as unknown as string, cwd: undefined as unknown as string });
@@ -419,7 +465,7 @@ describe("session store", () => {
 			reviewIndex: 2,
 			pass: 1,
 			approved: ["ada"],
-			pendingRevision: { reviewerId: "bob", reviewerName: "Bob", feedback: "tighten" },
+			pendingRevision: { reviewerId: "bob", reviewerName: "Bob", feedback: "tighten", approved: false, reviewerIndex: 1 },
 			pendingReportDraft: true,
 			quorumReached: true,
 			momUsage: { input: 10, output: 5, total: 15, cost: 0.001, turns: 2 },

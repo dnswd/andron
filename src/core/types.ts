@@ -117,6 +117,10 @@ export interface ReportFeedback {
 	reviewerId: string;
 	reviewerName: string;
 	feedback: string;
+	/** Whether the triggering review approved the current draft. */
+	approved: boolean;
+	/** Participant index of the triggering review; the writer advances past it. */
+	reviewerIndex: number;
 }
 
 export interface ReportVersion {

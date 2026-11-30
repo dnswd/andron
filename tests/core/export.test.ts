@@ -75,6 +75,27 @@ describe("session export", () => {
 		expect(markdown).toContain("usage: 0 turns · 0 tokens · —");
 	});
 
+	test("keeps reporting summary cards in the transcript", () => {
+		const markdown = buildSessionMarkdown({
+			...input,
+			messages: [
+				...messages,
+				{
+					id: 3,
+					role: "mom",
+					authorId: "mom",
+					authorName: "Minutes",
+					kind: "revision",
+					content: "Reviewed after Ada's approval — no changes.",
+					timestamp: 3,
+				},
+			],
+		});
+		expect(markdown).toContain("Minutes — revision");
+		expect(markdown).toContain("Reviewed after Ada's approval — no changes.");
+		expect(markdown).toContain("## Final Report");
+	});
+
 	test("includes participant and writer usage", () => {
 		const markdown = buildSessionMarkdown({
 			...input,
