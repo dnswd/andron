@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P1
 - **Type:** Bug / UX
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `8f9d34b`, `2765cdd`
 - **Area:** `src/ui/components/text-input.ts`, `src/ui/setup/text-overlay.ts`, `src/ui/setup/agent-form.ts`
 - **Source:** "can't copy paste the prompt window (maybe have 'open with default editor' option like oh-my-pi)"
 - **Found:** 2026-11-30
@@ -61,3 +62,13 @@ Copying *from* the app is terminal-side, but once mouse tracking is enabled (tic
 ## Post-baseline notes (2026-11-30)
 
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+
+## Resolution (2026-11-30)
+
+- Bracketed paste is handled by the pi-tui `Editor`; multi-line pastes render as logical lines.
+- `ctrl+o` opens an external editor via `getEditorCommand`/`openInEditor`, with `ui.stop()`/`start()` in a `finally` so the TUI is restored on any outcome; missing-editor and spawn errors surface as warnings, and save/cancel semantics are preserved.
+- An `ExternalEditor` seam allows tests to fake the spawn/TTY handoff.
+- Limitation: real terminal `$EDITOR` spawn and TTY restore are faked in tests; a manual smoke was not possible.
+- README documents paste and the external-editor shortcut.
+
+Verification: verifier PASS; `bun test` 212 pass / 0 fail; `bun run typecheck` clean; no `any`/new `as` in production changes.

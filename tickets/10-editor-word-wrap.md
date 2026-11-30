@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P1
 - **Type:** Bug / UX
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `8f9d34b`, `2765cdd`
 - **Area:** `src/ui/components/text-input.ts`, `src/ui/setup/text-overlay.ts`, `src/ui/components/chrome.ts`
 - **Source:** "wrap words automatically instead of truncating the editor window"
 - **Found:** 2026-11-30
@@ -62,3 +63,11 @@ If migrating is deferred, implement wrapping inside `TextAreaState`:
 ## Post-baseline notes (2026-11-30)
 
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+
+## Resolution (2026-11-30)
+
+- `TextOverlay` now uses the pi-tui `Editor`: soft word wrap, visible caret, and logical-line save; `TextAreaState` was deleted rather than kept in parallel.
+- Setup-editor goldens cover the full viewport (not a cropped window) plus behavior tests for wrapping, caret movement, and saving.
+- Shared Editor migration also delivers tickets 11 and 12.
+
+Verification: verifier PASS; `bun test` 212 pass / 0 fail; `bun run typecheck` clean; `src/ui/setup/text-overlay.ts` at 100.00% lines; no `any`/new `as` in production changes.

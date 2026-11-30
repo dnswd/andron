@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P2
 - **Type:** Feature + data bug
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `660cd1e`, `fe48ad9`
 - **Area:** `src/core/engine.ts`, `src/core/types.ts`, `src/ui/discussion/screen.ts`, `src/core/export.ts`
 - **Source:** "participants list should also show costs (refer to oh-my-pi)"
 - **Found:** 2026-11-30
@@ -68,3 +69,13 @@ The roster shows per-participant tokens but not cost, while the header shows onl
 - Land this **before ticket 16**: writer revision/verification calls introduced by 16 must be counted in `momUsage`.
 - The UI roster/cost lines follow the UI changed-lines policy (behavior-test coverage for changed logic; whole-file 100% not required).
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+
+## Resolution (2026-11-30)
+
+- Engine accounts `momUsage` for notes/report/revision writer turns on success only, exposes `totalUsage`, and persists/restores the writer usage in the snapshot; the sanitizer fills a missing `momUsage` with `emptyUsage()` and rejects malformed values.
+- The roster, compact roster, and MINUTES view always show tokens and cost for every agent, including zero (`0 tok · —`).
+- Export always includes usage, using the same `humanCost` conventions as the UI (`—`, 4dp under $0.01, 2dp otherwise); follow-up `fe48ad9` aligned export formatting with the UI.
+- Discussion/setup goldens were updated and a `roster-costs-96` golden added.
+- Note: the export payload wiring at `src/ui/discussion/screen.ts:389` remains untested non-logic wiring, accepted under the composition-root exemption.
+
+Verification: verifier PASS; `bun test` 212 pass / 0 fail; `bun run typecheck` clean; engine/export/session-store at 100.00% lines and functions; no `any`/new `as` in production changes.

@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P2
 - **Type:** UX
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `8f9d34b`, `2765cdd`
 - **Area:** `src/ui/setup/text-overlay.ts`, `src/ui/components/file-mention-picker.ts`, `src/ui/setup/prompt-file-picker.ts`, `src/ui/setup/agent-form.ts`
 - **Source:** "file picker should be a popup not a new window, instead it should pop a completion window ala nvim's blink-cmp"
 - **Found:** 2026-11-30
@@ -66,3 +67,12 @@ Blink-cmp-style completion:
 ## Post-baseline notes (2026-11-30)
 
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+
+## Resolution (2026-11-30)
+
+- Added `MentionAutocompleteProvider` (`extractAtFilePrefix`, cached `listMentionFiles`, subsequence ranking) with quoted-path insertion, mid-line apply, and abort/retry handling; the full-screen `FileMentionPicker` was deleted.
+- Mentions render as an inline completion popup over the editor, and the prompt-library picker floats over the form instead of replacing it.
+- Deviation: pi-tui anchors the autocomplete list to the editor bottom rather than the caret (ticket wording said caret-anchored). Accepted as non-blocking because `setAutocompleteProvider` was the ticket's prescribed approach.
+- Goldens and behavior tests cover open/filtered popups, mid-line mentions, quoting, and prompt-library selection.
+
+Verification: verifier PASS; `bun test` 212 pass / 0 fail; `bun run typecheck` clean; no `any`/new `as` in production changes.
