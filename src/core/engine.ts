@@ -718,12 +718,19 @@ export class DiscussionEngine {
 		if (outcome.status === "aborted") return "aborted";
 		if (outcome.status === "error") {
 			if (!pending.approved) throw new Error(`Minutes writer failed to revise the report: ${outcome.error}`);
+			this.#pendingRevision = null;
+			this.#reviewIndex = pending.reviewerIndex + 1;
+			this.#pushMessage({
+				role: "mom",
+				authorId: "mom",
+				authorName: mom.name,
+				kind: "revision",
+				content: `Verification after ${pending.reviewerName}'s approval failed — no changes.`,
+			});
 			this.#notice(
 				"warning",
 				`${mom.name} could not verify the report after ${pending.reviewerName}'s approval: ${outcome.error}`,
 			);
-			this.#pendingRevision = null;
-			this.#reviewIndex = pending.reviewerIndex + 1;
 			if (this.approved.size >= this.config.participants.length) this.#finish();
 			return "ok";
 		}

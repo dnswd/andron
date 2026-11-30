@@ -484,6 +484,8 @@ export class DiscussionScreen implements Component {
 			out.push(active ? theme.bgFill("selectedBg", padRight(truncateToWidth(line, width), width)) : truncateToWidth(line, width));
 			if (out.length >= 4) break;
 		}
+		const order = this.#reportingOrderLine(width);
+		if (order) out.push(order);
 		out.push(rule(theme, "", width));
 		const remaining = Math.max(1, height - out.length);
 		out.push(...this.#transcriptView(width, remaining));
@@ -527,15 +529,8 @@ export class DiscussionScreen implements Component {
 			}
 		}
 		if (engine.phase === "reporting") {
-			const momName = this.#config.mom?.name ?? "Minutes";
-			const steps: Array<{ id: string; name: string }> = [];
-			for (const participant of this.#config.participants) {
-				steps.push({ id: "mom", name: momName }, { id: participant.id, name: participant.name });
-			}
-			const rendered = steps.map((step) =>
-				step.id === engine.current?.participantId ? theme.fg("accent", theme.bold(step.name)) : theme.fg("dim", step.name),
-			);
-			lines.push(fitLeft(`  ${rendered.join(theme.fg("dim", " → "))}`, width));
+			const order = this.#reportingOrderLine(width);
+			if (order) lines.push(order);
 		}
 		lines.push("");
 		lines.push(rule(theme, "MINUTES", width));
@@ -567,6 +562,20 @@ export class DiscussionScreen implements Component {
 		lines.push(hint);
 		while (lines.length < height) lines.push("");
 		return lines.slice(0, height).map((line) => truncateToWidth(line, width));
+	}
+
+	#reportingOrderLine(width: number): string | null {
+		const engine = this.#engine;
+		if (engine.phase !== "reporting") return null;
+		const momName = this.#config.mom?.name ?? "Minutes";
+		const steps: Array<{ id: string; name: string }> = [];
+		for (const participant of this.#config.participants) {
+			steps.push({ id: "mom", name: momName }, { id: participant.id, name: participant.name });
+		}
+		const rendered = steps.map((step) =>
+			step.id === engine.current?.participantId ? theme.fg("accent", theme.bold(step.name)) : theme.fg("dim", step.name),
+		);
+		return fitLeft(`  ${rendered.join(theme.fg("dim", " → "))}`, width);
 	}
 
 	#statusGlyph(participantId: string, runtime: ParticipantRuntime | undefined, active: boolean): string {

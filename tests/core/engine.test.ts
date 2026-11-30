@@ -308,7 +308,13 @@ describe("DiscussionEngine", () => {
 
 		expect(engine.phase).toBe("completed");
 		expect(engine.reportVersion).toBe(1);
+		expect(engine.reportHistory).toHaveLength(1);
 		expect([...engine.approved].sort()).toEqual(["ada", "bob"]);
+		expect(
+			engine.messages.some(
+				(entry) => entry.content === "Verification after Bob's approval failed — no changes.",
+			),
+		).toBe(true);
 		expect(warnings.some((text) => text.includes("could not verify the report after Bob's approval"))).toBe(true);
 	});
 
@@ -413,6 +419,52 @@ describe("DiscussionEngine", () => {
 			true,
 		);
 		expect(warnings.some((text) => text.includes("Report pass cap"))).toBe(true);
+	});
+
+	test("treats CRLF and trailing whitespace differences as a no-op", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("LINE1\nLINE2"),
+			ok("<APPROVED>"),
+			ok("LINE1  \r\nLINE2\t\r\n"),
+			ok("<APPROVED>"),
+			ok("LINE1\r\nLINE2"),
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(engine.reportVersion).toBe(1);
+		expect(engine.reportHistory).toHaveLength(1);
+		expect([...engine.approved].sort()).toEqual(["ada", "bob"]);
+	});
+
+	test("a rejection with an unchanged draft preserves an earlier approval", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+			ok("fix it"),
+			ok("REPORT"),
+		]);
+		const engine = new DiscussionEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 1 } }),
+			runner,
+		);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(engine.reportVersion).toBe(1);
+		expect(engine.reportHistory).toHaveLength(1);
+		expect([...engine.approved]).toEqual(["ada"]);
+		expect(engine.runtime.get("bob")?.approved).toBe(false);
 	});
 
 	test("treats a reviewer correction containing the literal approval token as a revision request", async () => {

@@ -1,0 +1,24 @@
+◈ ANDRON · ⠋ reporting · round 2 · quorum 2/2 · report v1 1:02:03 · 3.8k tok · …
+  Design a zero-downtime multi-region migration plan
+● Ada model-1 approved · 2.0k tok · $0.01
+⠋ Bob model-2 Q · 1.3k tok · $0.0071
+  Minutes → Ada → Minutes → Bob
+──  ────────────────────────────────────────────────────────────────────────────
+ retire the old writer in a second step.
+
+Minutes · report · 14:02
+ Draft v1 ready — 6 lines.
+  ctrl+r report · ctrl+t agent log
+
+Ada · review · 14:02
+ Approved report v1.
+
+Minutes · revision · 14:02
+ Reviewed after Ada's approval — no changes.
+  ctrl+r report · ctrl+t agent log
+
+⠋ Bob thinking…
+╭──────────────────────────────────────────────────────────────────────────────╮
+╰─ ▏                      Steer the discussion…  enter sends · ctrl+j newline ─╯
+
+tab roster · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r report · c…

@@ -434,10 +434,25 @@ describe("reporting display", () => {
 		expect(text).not.toContain("Rehearse the cutover twice, then freeze one write path.");
 	});
 
+	test("compact reporting shows the order line and summary cards", () => {
+		const { screen } = makeReportingFixture();
+		const text = plain(screen.render(80));
+
+		expect(text).toContain("Minutes → Ada → Minutes → Bob");
+		expect(text).toContain("Draft v1 ready — 6 lines.");
+		expect(text).toContain("ctrl+r report · ctrl+t agent log");
+	});
+
 	test("reporting summary and order golden", async () => {
 		const { screen } = makeReportingFixture();
 		const rendered = screen.render(WIDTH);
 		await checkGolden("reporting-order", rendered, REPORTING_GOLDEN_DIR);
+	});
+
+	test("compact reporting golden", async () => {
+		const { screen } = makeReportingFixture();
+		const rendered = screen.render(80);
+		await checkGolden("reporting-compact", rendered, REPORTING_GOLDEN_DIR);
 	});
 });
 
