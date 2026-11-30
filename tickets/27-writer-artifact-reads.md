@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P2
 - **Type:** Data integrity / read contract
-- **Status:** Open — clarified 2026-11-30; blocked by 17
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `48b0683`, `609d235`
 - **Area:** new artifact adapter (`src/adapters/session-artifacts.ts`), `src/ui/app.ts`, `src/core/engine.ts` restore path, future read tool
 - **Source:** "read artifact sometimes doesn't work"
 - **Found:** 2026-11-30
@@ -172,3 +173,12 @@ Additional UI rules:
 - `17` is the write prerequisite (layout, manifest, commit ordering); implement the pair together.
 - The read adapter is `src/adapters/**`: the whole edited file must reach 100.00% lines and functions.
 - UI fallback/announcement behavior follows the UI changed-lines policy (behavior-test coverage for changed logic; whole-file 100% not required).
+
+## Resolution (2026-11-30)
+
+- `read(state, ref)` cross-checks the snapshot, validates manifest/hash/size/non-emptiness, performs a one-shot heal, and returns typed errors; orphan, cross-session, and traversal requests are rejected.
+- `609d235` adds symlink confinement for sessions/project/session/subdirectories; delete rejection is swallowed, and dedupe keys are namespaced by session id.
+- An expected report path is exposed; because `ReportVersion` carries no reviewer id, version prefixes keep paths unique (accepted deviation).
+- Accepted low-severity notes: length-based dedupe markers, TOCTOU, manifest symlink hardening, and no direct tests for report-path/subdir symlinks.
+
+Verification: the read adapter is `src/adapters/**` and reaches 100.00% lines and functions. Verifier PASS; `bun test` and `bun run typecheck` clean.

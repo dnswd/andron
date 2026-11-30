@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P2
 - **Type:** Feature
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `48b0683`, `609d235`
 - **Area:** `src/adapters/`, `src/core/engine.ts` (events), `src/ui/app.ts`, `src/ui/discussion/screen.ts`
 - **Source:** "minute agent should've write notes and report directly to disk as artifact"
 - **Found:** 2026-11-30
@@ -84,3 +85,12 @@ Path decision: keep artifacts under `$ANDRON_HOME` (consistent with sessions, no
 - No-op revisions (ticket 16) create no version artifact.
 - UI path announcement follows the UI changed-lines policy; adapter/artifact code is `src/adapters/**` and must remain at 100.00% lines and functions for the edited file.
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+
+## Resolution (2026-11-30)
+
+- Artifacts are laid out under `$ANDRON_HOME/sessions/<projectKey>/<sessionId>/`: `notes/round-<n>`, `report/vN[-after]`, a `final` copy only for completed sessions, and a manifest. `projectKey` is exported for reuse.
+- Persistence is snapshot-first (save → flush → sync) with `App`/`index` wiring; writes use atomic tmp + fsync + rename, and the report pane shows the artifact directory.
+- Empty/no-op/duplicate events create no artifact; orphaned files are quarantined, and deletion plus flush are supported.
+- The security/lifecycle fix `609d235` confines symlinks for sessions/project/session/subdirectories and resets persistence state.
+
+Verification: adapter files are `src/adapters/**` and reach 100.00% lines and functions; tests cover layout, atomicity, orphan quarantine, and deletion. Verifier PASS; `bun test` and `bun run typecheck` clean.
