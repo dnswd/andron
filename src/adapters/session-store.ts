@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { isRecord } from "../core/guards.ts";
-import { normalizeToolNames, type FileMutation, type ToolCallRecord } from "../core/tools.ts";
+import { MAX_FILE_MUTATIONS, normalizeToolNames, type FileMutation, type ToolCallRecord } from "../core/tools.ts";
 import {
 	emptyUsage,
 	MESSAGE_KIND_LABELS,
@@ -375,6 +375,15 @@ function sanitize(raw: unknown, cwd: string): PersistedSessionState | null {
 		if (!parsed) return null;
 		momUsage = parsed;
 	}
+	// Legacy snapshots predate file history; a missing value normalizes to empty.
+	let fileMutations: FileMutation[];
+	if (raw.fileMutations === undefined) {
+		fileMutations = [];
+	} else {
+		const parsed = sanitizeMutations(raw.fileMutations);
+		if (!parsed) return null;
+		fileMutations = parsed.slice(-MAX_FILE_MUTATIONS);
+	}
 	let pendingRevision: ReportFeedback | null = null;
 	if (raw.pendingRevision !== null) {
 		const parsed = sanitizeFeedback(raw.pendingRevision, reviewIndex);
@@ -403,6 +412,7 @@ function sanitize(raw: unknown, cwd: string): PersistedSessionState | null {
 		pendingRevision,
 		pendingReportDraft: raw.pendingReportDraft,
 		quorumReached: raw.quorumReached,
+		fileMutations,
 		momUsage,
 		runtime,
 		startedAt: raw.startedAt,

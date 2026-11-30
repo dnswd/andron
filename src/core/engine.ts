@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { renderTopicWithAttachments } from "./mentions.ts";
 import type { TurnRunner } from "./turn-runner.ts";
-import type { ToolCallRecord, ToolSpec } from "./tools.ts";
+import { MAX_FILE_MUTATIONS, type FileMutation, type ToolCallRecord, type ToolSpec } from "./tools.ts";
 import {
 	approvalRevisionPrompt,
 	discussantPrompt,
@@ -111,6 +111,8 @@ export class DiscussionEngine {
 	readonly approved = new Set<string>();
 	readonly notesHistory: Array<{ round: number; text: string; timestamp?: number }> = [];
 	readonly reportHistory: ReportVersion[] = [];
+	/** Successful participant file mutations, oldest first and bounded. */
+	readonly fileMutations: FileMutation[] = [];
 
 	phase: Phase = "setup";
 	round = 0;
@@ -163,6 +165,7 @@ export class DiscussionEngine {
 		}
 		if (!state) return;
 		this.momUsage = { ...state.momUsage };
+		this.fileMutations.push(...(state.fileMutations ?? []).slice(-MAX_FILE_MUTATIONS));
 		this.phase = state.phase;
 		this.round = state.round;
 		this.messages = state.messages.map((message) => ({ ...message }));
@@ -245,6 +248,7 @@ export class DiscussionEngine {
 			pendingRevision: this.#pendingRevision,
 			pendingReportDraft: this.#pendingReportDraft,
 			quorumReached: this.#quorumReached,
+			fileMutations: this.fileMutations.slice(),
 			momUsage: { ...this.momUsage },
 			runtime,
 			startedAt: this.startedAt,
@@ -831,6 +835,16 @@ export class DiscussionEngine {
 		target.turns++;
 	}
 
+	#recordFileMutations(agentId: string, call: ToolCallRecord): void {
+		if (call.error !== undefined || call.name === "shell" || !call.mutations?.length) return;
+		for (const mutation of call.mutations) {
+			this.fileMutations.push({ ...mutation, agentId });
+		}
+		if (this.fileMutations.length > MAX_FILE_MUTATIONS) {
+			this.fileMutations.splice(0, this.fileMutations.length - MAX_FILE_MUTATIONS);
+		}
+	}
+
 	#toolsFor(participant: ParticipantConfig): readonly ToolSpec[] | undefined {
 		const names = participant.tools ?? [];
 		if (names.length === 0) return undefined;
@@ -848,6 +862,14 @@ export class DiscussionEngine {
 		this.liveToolCalls = [];
 		if (runtime) runtime.status = "thinking";
 		this.#emit({ type: "turn_start", participantId: spec.participantId, kind: spec.kind });
+		const recordedToolCalls = new Set<string>();
+		const recordToolMutations = (call: ToolCallRecord) => {
+			if (recordedToolCalls.has(call.id)) return;
+			recordedToolCalls.add(call.id);
+			if (spec.kind === "discussion" || spec.kind === "review") {
+				this.#recordFileMutations(spec.participantId, call);
+			}
+		};
 		try {
 			const result = await this.#turnRunner.run({
 				participantId: spec.participantId,
@@ -876,6 +898,7 @@ export class DiscussionEngine {
 					const index = this.liveToolCalls.findIndex((entry) => entry.id === snapshot.id);
 					if (index >= 0) this.liveToolCalls[index] = snapshot;
 					else this.liveToolCalls.push(snapshot);
+					recordToolMutations(call);
 					this.#emit({ type: "tool_end", call: { ...snapshot } });
 				},
 				onDelta: (delta) => {
@@ -890,6 +913,7 @@ export class DiscussionEngine {
 			});
 			if (controller.signal.aborted) return { status: "aborted" };
 			if (result.status !== "ok") return result;
+			for (const call of result.toolCalls ?? []) recordToolMutations(call);
 			return {
 				status: "ok",
 				text: result.text,

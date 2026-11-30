@@ -23,6 +23,9 @@ export interface FileMutation {
 	deletions: number;
 }
 
+/** Newest successful file mutations retained in a session history. */
+export const MAX_FILE_MUTATIONS = 200;
+
 export interface ToolExecutionResult {
 	content: string;
 	isError?: boolean;

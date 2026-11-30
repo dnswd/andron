@@ -45,6 +45,7 @@ function session(overrides: Partial<PersistedSessionState> = {}): PersistedSessi
 		pendingRevision: null,
 		pendingReportDraft: false,
 		quorumReached: false,
+		fileMutations: [],
 		momUsage: emptyUsage(),
 		runtime: { ada: { quorum: null, approved: false, usage: emptyUsage() } },
 		startedAt: 1,
@@ -214,6 +215,18 @@ const REJECTION_SCENES: RejectionScene[] = [
 					],
 				}),
 			];
+		},
+	},
+	{ name: "non-array file mutation history", damage: (raw) => { raw.fileMutations = {}; } },
+	{ name: "malformed file mutation history entry", damage: (raw) => { raw.fileMutations = [null]; } },
+	{
+		name: "file mutation without counts",
+		damage: (raw) => { raw.fileMutations = [{ path: "a", tool: "edit", at: 1 }]; },
+	},
+	{
+		name: "file mutation with non-string agent",
+		damage: (raw) => {
+			raw.fileMutations = [{ path: "a", tool: "edit", agentId: 5, at: 1, additions: 1, deletions: 1 }];
 		},
 	},
 	{ name: "non-array notes history", damage: (raw) => { raw.notesHistory = {}; } },
@@ -549,6 +562,10 @@ describe("session store", () => {
 			pendingRevision: { reviewerId: "bob", reviewerName: "Bob", feedback: "tighten", approved: false, reviewerIndex: 1 },
 			pendingReportDraft: true,
 			quorumReached: true,
+			fileMutations: [
+				{ path: "src/a.ts", tool: "edit", agentId: "ada", at: 2, additions: 1, deletions: 1 },
+				{ path: "docs/b.md", tool: "write", agentId: "bob", at: 4, additions: 4, deletions: 0 },
+			],
 			momUsage: { input: 10, output: 5, total: 15, cost: 0.001, turns: 2 },
 			runtime: {
 				ada: { quorum: true, approved: true, usage: { input: 1, output: 2, total: 3, cost: 0.5, turns: 4 }, error: "warn" },
@@ -591,6 +608,34 @@ describe("session store", () => {
 		expect(engine.runtime.get("ada")?.error).toBe("warn");
 		expect(engine.momUsage).toEqual({ input: 10, output: 5, total: 15, cost: 0.001, turns: 2 });
 		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
+	});
+
+	test("defaults missing file mutation history and caps legacy arrays", async () => {
+		const home = await tempHome();
+		const store = createSessionStore(home);
+		store.save(session({ id: "anchor" }));
+		await store.flush();
+		const folder = await sessionFolder(home);
+		const legacy: Record<string, unknown> = { ...session({ id: "legacy" }) };
+		delete legacy.fileMutations;
+		await writeFile(join(folder, "legacy.json"), JSON.stringify(legacy));
+		const mutations = Array.from({ length: 205 }, (_, index) => ({
+			path: `src/file-${index}.ts`,
+			tool: "edit",
+			agentId: "ada",
+			at: index,
+			additions: 1,
+			deletions: 0,
+		}));
+		await writeFile(join(folder, "capped.json"), JSON.stringify(session({ id: "capped", fileMutations: mutations })));
+
+		const listed = await store.list("/tmp/project-a");
+		const legacyState = listed.find((entry) => entry.id === "legacy");
+		const capped = listed.find((entry) => entry.id === "capped");
+		expect(legacyState?.fileMutations).toEqual([]);
+		expect(capped?.fileMutations).toHaveLength(200);
+		expect(capped?.fileMutations[0]?.path).toBe("src/file-5.ts");
+		expect(capped?.fileMutations.at(-1)?.path).toBe("src/file-204.ts");
 	});
 
 	test("ignores snapshots that cannot be serialized", async () => {

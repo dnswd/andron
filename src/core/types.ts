@@ -1,4 +1,4 @@
-import type { ToolCallRecord } from "./tools.ts";
+import type { FileMutation, ToolCallRecord } from "./tools.ts";
 
 /** Shared domain types for the discussion harness. */
 
@@ -159,6 +159,8 @@ export interface PersistedSessionState {
 	pendingRevision: ReportFeedback | null;
 	pendingReportDraft: boolean;
 	quorumReached: boolean;
+	/** Successful participant edit/write mutations, oldest first and bounded. */
+	fileMutations: FileMutation[];
 	/** Cumulative usage for the Minutes writer (notes, report drafts, revisions). */
 	momUsage: UsageTotals;
 	runtime: Record<

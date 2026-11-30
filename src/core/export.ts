@@ -1,4 +1,5 @@
 import { toolDurationLabel, toolInputDetail, toolOutputPreview, toolStatus } from "./tool-preview.ts";
+import type { FileMutation } from "./tools.ts";
 import {
 	MESSAGE_KIND_LABELS,
 	type Phase,
@@ -16,6 +17,7 @@ export interface SessionExport {
 	messages: readonly TranscriptMessage[];
 	notes: string;
 	report: string;
+	fileMutations?: readonly FileMutation[];
 	runtime?: ReadonlyMap<string, { quorum: boolean | null; approved: boolean; usage?: UsageTotals }>;
 	momUsage?: UsageTotals;
 }
@@ -65,6 +67,44 @@ export function buildSessionMarkdown(input: SessionExport): string {
 		lines.push(
 			`- ${input.config.mom.name} — ${input.config.mom.provider}/${input.config.mom.modelId} (Minutes writer)${usageSuffix(input.momUsage)} — tools: none`,
 		);
+	}
+	if (input.fileMutations?.length) {
+		const groups = new Map<
+			string,
+			{ path: string; changes: number; additions: number; deletions: number; lastAt: number; agents: Map<string, number> }
+		>();
+		for (const mutation of input.fileMutations) {
+			let group = groups.get(mutation.path);
+			if (!group) {
+				group = {
+					path: mutation.path,
+					changes: 0,
+					additions: 0,
+					deletions: 0,
+					lastAt: mutation.at,
+					agents: new Map(),
+				};
+				groups.set(mutation.path, group);
+			}
+			group.changes++;
+			group.additions += mutation.additions;
+			group.deletions += mutation.deletions;
+			group.lastAt = Math.max(group.lastAt, mutation.at);
+			const agent = mutation.agentId ?? "unknown";
+			group.agents.set(agent, (group.agents.get(agent) ?? 0) + 1);
+		}
+		const participantNames = new Map(input.config.participants.map((participant) => [participant.id, participant.name]));
+		lines.push("", "## Files");
+		for (const group of [...groups.values()].sort((left, right) => right.lastAt - left.lastAt)) {
+			const agents = [...group.agents]
+				.map(([id, count]) => ({ name: participantNames.get(id) ?? id, count }))
+				.sort((left, right) => right.count - left.count || left.name.localeCompare(right.name))
+				.map((entry) => `${entry.name} ×${entry.count}`)
+				.join(", ");
+			lines.push(
+				`- \`${group.path}\` — ${group.changes} change${group.changes === 1 ? "" : "s"} · +${group.additions}/−${group.deletions} · last ${new Date(group.lastAt).toISOString().slice(11, 16)} · agents: ${agents}`,
+			);
+		}
 	}
 	lines.push("", "## Transcript");
 	for (const message of input.messages) {

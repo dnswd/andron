@@ -170,6 +170,33 @@ class ToolAwareRunner implements TurnRunner {
 	}
 }
 
+class MutationRunner implements TurnRunner {
+	requests: TurnRequest[] = [];
+	#results: TurnResult[];
+
+	constructor(results: TurnResult[]) {
+		this.#results = results.slice();
+	}
+
+	async run(request: TurnRequest): Promise<TurnResult> {
+		this.requests.push(request);
+		const result = this.#results.shift();
+		if (!result) return { status: "error", error: "no scripted result" };
+		if (result.status === "ok") {
+			request.onDelta(result.text);
+			for (const call of result.toolCalls ?? []) {
+				request.onToolStart?.(call);
+				request.onToolEnd?.(call);
+			}
+		}
+		return result;
+	}
+
+	effectiveThinking(_provider: string, _modelId: string, requested: ThinkingLevel): ThinkingLevel {
+		return requested;
+	}
+}
+
 class LiveToolRunner implements TurnRunner {
 	requests: TurnRequest[] = [];
 	liveAtStart = -1;
@@ -461,6 +488,152 @@ describe("DiscussionEngine", () => {
 		expect(engine.phase).toBe("completed");
 	});
 
+	test("records successful participant file mutations and restores them", async () => {
+		const adaEdits: ToolCallRecord = {
+			id: "edit-ada",
+			name: "edit",
+			input: { path: "src/a.ts" },
+			output: "edited",
+			startedAt: 1,
+			endedAt: 2,
+			mutations: [
+				{ path: "src/a.ts", tool: "edit", at: 10, additions: 2, deletions: 0 },
+				{ path: "docs/b.md", tool: "write", agentId: "bob", at: 11, additions: 5, deletions: 0 },
+			],
+		};
+		const failed: ToolCallRecord = {
+			id: "edit-failed",
+			name: "edit",
+			input: { path: "src/failed.ts" },
+			error: "disk full",
+			startedAt: 3,
+			endedAt: 4,
+			mutations: [{ path: "src/failed.ts", tool: "edit", at: 12, additions: 1, deletions: 0 }],
+		};
+		const shell: ToolCallRecord = {
+			id: "shell-write",
+			name: "shell",
+			input: { command: "touch shell.txt" },
+			output: "exit_code: 0",
+			startedAt: 5,
+			endedAt: 6,
+			mutations: [{ path: "shell.txt", tool: "write", at: 13, additions: 1, deletions: 0 }],
+		};
+		const bobEdit: ToolCallRecord = {
+			id: "edit-bob",
+			name: "edit",
+			input: { path: "src/a.ts" },
+			output: "edited",
+			startedAt: 7,
+			endedAt: 8,
+			mutations: [{ path: "src/a.ts", tool: "edit", at: 14, additions: 1, deletions: 1 }],
+		};
+		const runner = new MutationRunner([
+			{
+				status: "ok",
+				text: "ADA\n<QUORUM>TRUE</QUORUM>",
+				thinking: "",
+				usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+				toolCalls: [adaEdits, failed, shell],
+			},
+			{
+				status: "ok",
+				text: "BOB\n<QUORUM>TRUE</QUORUM>",
+				thinking: "",
+				usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+				toolCalls: [bobEdit],
+			},
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+		engine.subscribe((event) => {
+			if (event.type === "message" && event.message.authorId === "bob") engine.stop();
+		});
+
+		await engine.start();
+
+		expect(engine.fileMutations).toEqual([
+			{ path: "src/a.ts", tool: "edit", agentId: "ada", at: 10, additions: 2, deletions: 0 },
+			{ path: "docs/b.md", tool: "write", agentId: "ada", at: 11, additions: 5, deletions: 0 },
+			{ path: "src/a.ts", tool: "edit", agentId: "bob", at: 14, additions: 1, deletions: 1 },
+		]);
+		const snapshot = engine.snapshot();
+		expect(snapshot.fileMutations).toEqual(engine.fileMutations);
+		const restored = new DiscussionEngine(config(), new ScriptedRunner([]), snapshot);
+		expect(restored.fileMutations).toEqual(engine.fileMutations);
+	});
+
+	test("records mutations from returned tool records without callbacks", async () => {
+		const record: ToolCallRecord = {
+			id: "returned-edit",
+			name: "edit",
+			input: { path: "src/a.ts" },
+			output: "edited",
+			startedAt: 1,
+			endedAt: 2,
+			mutations: [{ path: "src/a.ts", tool: "edit", at: 9, additions: 2, deletions: 2 }],
+		};
+		const runner = new ToolAwareRunner(
+			[
+				{
+					status: "ok",
+					text: "ADA\n<QUORUM>TRUE</QUORUM>",
+					thinking: "",
+					usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+					toolCalls: [record],
+				},
+			],
+			[],
+		);
+		const engine = new DiscussionEngine(config(), runner);
+		engine.subscribe((event) => {
+			if (event.type === "message" && event.message.authorId === "ada") engine.stop();
+		});
+
+		await engine.start();
+
+		expect(engine.fileMutations).toEqual([
+			{ path: "src/a.ts", tool: "edit", agentId: "ada", at: 9, additions: 2, deletions: 2 },
+		]);
+	});
+
+	test("caps the file mutation journal to the newest entries", async () => {
+		const mutations = Array.from({ length: 205 }, (_, index) => ({
+			path: `src/file-${index}.ts`,
+			tool: "edit",
+			at: index,
+			additions: 1,
+			deletions: 0,
+		}));
+		const record: ToolCallRecord = {
+			id: "bulk-edit",
+			name: "edit",
+			input: {},
+			output: "edited",
+			startedAt: 1,
+			endedAt: 2,
+			mutations,
+		};
+		const runner = new MutationRunner([
+			{
+				status: "ok",
+				text: "ADA\n<QUORUM>TRUE</QUORUM>",
+				thinking: "",
+				usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+				toolCalls: [record],
+			},
+		]);
+		const engine = new DiscussionEngine(config(), runner);
+		engine.subscribe((event) => {
+			if (event.type === "message" && event.message.authorId === "ada") engine.stop();
+		});
+
+		await engine.start();
+
+		expect(engine.fileMutations).toHaveLength(200);
+		expect(engine.fileMutations[0]?.path).toBe("src/file-5.ts");
+		expect(engine.fileMutations.at(-1)?.path).toBe("src/file-204.ts");
+	});
+
 	test("interleaves revisions and requires a clean approval pass", async () => {
 		const runner = new ScriptedRunner([
 			ok("<QUORUM>TRUE</QUORUM>"),
@@ -613,6 +786,7 @@ describe("DiscussionEngine", () => {
 			},
 			pendingReportDraft: false,
 			quorumReached: true,
+			fileMutations: [],
 			momUsage: emptyUsage(),
 			runtime: {
 				ada: { quorum: true, approved: true, usage: emptyUsage() },
@@ -1534,6 +1708,7 @@ describe("DiscussionEngine", () => {
 			pendingRevision: null,
 			pendingReportDraft: false,
 			quorumReached: true,
+			fileMutations: [],
 			momUsage: { input: 7, output: 3, total: 10, cost: 0.0005, turns: 1 },
 			runtime: {
 				ada: { quorum: true, approved: true, usage: emptyUsage() },

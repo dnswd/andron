@@ -95,6 +95,7 @@ function completedSession(config: SessionConfig): PersistedSessionState {
 		pendingRevision: null,
 		pendingReportDraft: false,
 		quorumReached: false,
+		fileMutations: [],
 		momUsage: emptyUsage(),
 		runtime: {},
 		startedAt: 1,

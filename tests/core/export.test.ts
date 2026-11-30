@@ -160,6 +160,34 @@ describe("session export", () => {
 		expect(markdown).toContain("…");
 	});
 
+	test("includes grouped file history with agents and last change", () => {
+		const markdown = buildSessionMarkdown({
+			...input,
+			config: {
+				...input.config,
+				participants: [
+					{ id: "ada", name: "Ada", provider: "p", modelId: "m", thinking: "high" as const },
+					{ id: "bob", name: "Bob", provider: "p", modelId: "m", thinking: "off" as const },
+				],
+			},
+			fileMutations: [
+				{ path: "src/a.ts", tool: "edit", agentId: "ada", at: Date.UTC(2026, 0, 1, 14, 2), additions: 2, deletions: 1 },
+				{ path: "docs/b.md", tool: "write", agentId: "bob", at: Date.UTC(2026, 0, 1, 15, 10), additions: 4, deletions: 0 },
+				{ path: "src/a.ts", tool: "edit", agentId: "bob", at: Date.UTC(2026, 0, 1, 15, 30), additions: 1, deletions: 1 },
+			],
+		});
+		const files = markdown.indexOf("## Files");
+		const transcript = markdown.indexOf("## Transcript");
+
+		expect(files).toBeGreaterThan(0);
+		expect(files).toBeLessThan(transcript);
+		expect(markdown).toContain(
+			"- `src/a.ts` — 2 changes · +3/−2 · last 15:30 · agents: Ada ×1, Bob ×1",
+		);
+		expect(markdown).toContain("- `docs/b.md` — 1 change · +4/−0 · last 15:10 · agents: Bob ×1");
+		expect(markdown.indexOf("`src/a.ts`")).toBeLessThan(markdown.indexOf("`docs/b.md`"));
+	});
+
 	test("includes participant and writer usage", () => {
 		const markdown = buildSessionMarkdown({
 			...input,

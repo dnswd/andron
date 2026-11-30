@@ -36,6 +36,7 @@ function state(overrides: Partial<PersistedSessionState> = {}): PersistedSession
 		pendingRevision: null,
 		pendingReportDraft: false,
 		quorumReached: true,
+		fileMutations: [],
 		momUsage: emptyUsage(),
 		runtime: {},
 		startedAt: 1,

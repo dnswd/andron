@@ -1,0 +1,25 @@
+◈ ANDRON · ○ stopped · round 2 · quorum 0/2                  1:02:03 · 0 tok · —
+  File history fixture
+○ Ada model-1 · 0 tok · —
+○ Bob model-2 · 0 tok · —
+  files 10 · 11 changes
+──  ────────────────────────────────────────────────────────────────────────────
+Waiting for the first response…
+
+Type below to steer at any time. Tab focuses the participant roster.
+
+
+
+
+
+
+
+
+
+
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+╰─ _pi:c▏                                                         Session finished ─╯
+
+tab roster · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r report · c…
+<<<END>>>

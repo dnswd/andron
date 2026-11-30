@@ -16,6 +16,7 @@ import {
 } from "@oh-my-pi/pi-tui";
 import type { DiscussionEngine } from "../../core/engine.ts";
 import { buildSessionMarkdown } from "../../core/export.ts";
+import type { FileMutation } from "../../core/tools.ts";
 import {
 	MESSAGE_KIND_LABELS,
 	PARTICIPANT_COLORS,
@@ -75,6 +76,63 @@ function displaySafe(value: string): string {
 		const code = character.charCodeAt(0).toString(16).padStart(2, "0");
 		return `\\x${code}`;
 	});
+}
+
+const MAX_VISIBLE_FILES = 8;
+
+interface FileGroup {
+	path: string;
+	count: number;
+	additions: number;
+	deletions: number;
+	lastAt: number;
+	lastAgentId: string | undefined;
+}
+
+/** Newest-first path groups; each path keeps its latest agent/time and total counts. */
+function groupFileMutations(mutations: readonly FileMutation[]): FileGroup[] {
+	const groups = new Map<string, FileGroup>();
+	const ordered: FileGroup[] = [];
+	for (let index = mutations.length - 1; index >= 0; index--) {
+		const mutation = mutations[index];
+		if (!mutation) continue;
+		let group = groups.get(mutation.path);
+		if (!group) {
+			group = {
+				path: mutation.path,
+				count: 0,
+				additions: 0,
+				deletions: 0,
+				lastAt: mutation.at,
+				lastAgentId: mutation.agentId,
+			};
+			groups.set(mutation.path, group);
+			ordered.push(group);
+		}
+		group.count++;
+		group.additions += mutation.additions;
+		group.deletions += mutation.deletions;
+	}
+	return ordered.sort((left, right) => right.lastAt - left.lastAt || left.path.localeCompare(right.path));
+}
+
+/** Preserve the filename while trimming a path from the left to the given width. */
+function truncatePathLeft(path: string, width: number): string {
+	if (width <= 0) return "";
+	if (visibleWidth(path) <= width) return path;
+	if (width === 1) return "…";
+	const characters = Array.from(path);
+	let tail = "";
+	let used = 0;
+	for (let index = characters.length - 1; index >= 0; index--) {
+		const character = characters[index];
+		if (character === undefined) continue;
+		const characterWidth = visibleWidth(character);
+		if (used + characterWidth > width - 1) break;
+		tail = `${character}${tail}`;
+		used += characterWidth;
+	}
+	return `…${tail}`;
 }
 
 /** Rows moved by one vertical wheel notch. */
@@ -441,6 +499,7 @@ export class DiscussionScreen implements Component {
 			messages: engine.messages,
 			notes: engine.notes,
 			report: engine.report,
+			fileMutations: engine.fileMutations,
 			runtime: engine.runtime,
 			momUsage: engine.momUsage,
 		});
@@ -544,6 +603,16 @@ export class DiscussionScreen implements Component {
 		}
 		const order = this.#reportingOrderLine(width);
 		if (order) out.push(order);
+		if (engine.fileMutations.length > 0) {
+			const fileCount = groupFileMutations(engine.fileMutations).length;
+			const changes = engine.fileMutations.length;
+			out.push(
+				truncateToWidth(
+					theme.fg("dim", `  files ${fileCount} · ${changes} change${changes === 1 ? "" : "s"}`),
+					width,
+				),
+			);
+		}
 		out.push(rule(theme, "", width));
 		const remaining = Math.max(1, height - out.length);
 		out.push(...this.#transcriptView(width, remaining));
@@ -552,6 +621,8 @@ export class DiscussionScreen implements Component {
 
 	#renderRoster(width: number, height: number): string[] {
 		const engine = this.#engine;
+		const fileGroups = groupFileMutations(engine.fileMutations);
+		const hasFiles = fileGroups.length > 0;
 		const lines: string[] = [];
 		const quorum = this.#config.participants.filter((p) => engine.runtime.get(p.id)?.quorum === true).length;
 		lines.push(rule(theme, "PARTICIPANTS", width));
@@ -590,7 +661,7 @@ export class DiscussionScreen implements Component {
 			const order = this.#reportingOrderLine(width);
 			if (order) lines.push(order);
 		}
-		lines.push("");
+		if (!hasFiles) lines.push("");
 		lines.push(rule(theme, "MINUTES", width));
 		const mom = this.#config.mom;
 		if (mom) {
@@ -613,13 +684,45 @@ export class DiscussionScreen implements Component {
 		} else {
 			lines.push(theme.fg("dim", "    not assigned"));
 		}
-		lines.push("");
+		if (!hasFiles) lines.push("");
+		if (hasFiles) {
+			const budget = Math.max(0, height - lines.length - 1);
+			if (budget > 0) lines.push(...this.#fileSectionLines(width, budget, fileGroups));
+		}
 		const hint = this.#rosterFocus
 			? hintLine(theme, [["↑↓", "select"], ["enter", "details"], ["t", "log"], ["n", "notes"], ["r", "report"], ["tab", "editor"]], width)
 			: hintLine(theme, [["tab", "roster"], ["ctrl+n", "notes"], ["ctrl+r", "report"]], width);
 		lines.push(hint);
 		while (lines.length < height) lines.push("");
 		return lines.slice(0, height).map((line) => truncateToWidth(line, width));
+	}
+
+	#fileSectionLines(width: number, budget: number, groups: readonly FileGroup[]): string[] {
+		const lines = [rule(theme, `FILES · ${this.#engine.fileMutations.length}`, width)];
+		const rowBudget = Math.max(0, budget - 1);
+		const visible = Math.min(MAX_VISIBLE_FILES, rowBudget, groups.length);
+		for (let index = 0; index < visible; index++) {
+			const group = groups[index];
+			if (group) lines.push(this.#fileRow(group, width));
+		}
+		if (groups.length > visible && rowBudget > visible) {
+			lines.push(theme.fg("dim", `  +${groups.length - visible} more file${groups.length - visible === 1 ? "" : "s"}`));
+		}
+		return lines;
+	}
+
+	#fileRow(group: FileGroup, width: number): string {
+		const participantIndex = this.#config.participants.findIndex((entry) => entry.id === group.lastAgentId);
+		const color = participantIndex >= 0 ? colorFor(participantIndex) : "muted";
+		const glyph = participantIndex >= 0 ? "●" : "○";
+		const prefix = `${theme.fg(color, glyph)} ${theme.fg("dim", timestamp(group.lastAt))} `;
+		const suffix = theme.fg(
+			"dim",
+			`${group.count > 1 ? ` ×${group.count}` : ""} +${group.additions}/−${group.deletions}`,
+		);
+		const pathWidth = Math.max(1, width - visibleWidth(prefix) - visibleWidth(suffix));
+		const path = theme.fg("text", truncatePathLeft(group.path, pathWidth));
+		return fitLeft(`${prefix}${path}${suffix}`, width);
 	}
 
 	#reportingOrderLine(width: number): string | null {

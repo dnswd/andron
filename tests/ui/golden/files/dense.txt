@@ -1,0 +1,25 @@
+◈ ANDRON · ○ stopped · round 2 · quorum 0/2                                  1:02:03 · 0 tok · —
+  File history fixture
+── PARTICIPANTS ──────────────│Waiting for the first response…
+0/2 quorum · 0 tok            │
+ ○ Ada                        │Type below to steer at any time. Tab focuses the participant ros…
+    model-1 · low             │
+    0 tok · —                 │
+ ○ Bob                        │
+    model-2 · off             │
+    0 tok · —                 │
+── MINUTES ───────────────────│
+○ Minutes                     │
+    fixture/model-mom · waiti…│
+    0 tok · —                 │
+── FILES · 11 ────────────────│
+● 14:02 …re/engine.ts ×2 +5/−3│
+● 14:02 …th/changelog.md +9/−0│
+● 14:02 docs/notes.md +3/−1   │
+● 14:02 tsconfig.json +1/−0   │
+tab roster · ctrl+n notes · c…│
+╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+╰─ _pi:c▏                                                                         Session finished ─╯
+
+tab roster · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r report · ctrl+s export · c…
+<<<END>>>
