@@ -1,7 +1,8 @@
 # 04 — `TranscriptMessage.quorum` is never set; its UI branches are dead
 
 - **Severity:** Low
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `bad362f`
 - **Area:** `src/core/engine.ts`, `src/core/types.ts`, discussion UI
 - **Found:** 2026-11-30
 - **Evidence:** code inspection (`grep "quorum:" src/core/engine.ts`)
@@ -74,3 +75,11 @@ Delete-it verification: `rg "message\.quorum|quorum\?:" src` returns nothing.
 ## Post-baseline notes (2026-11-30)
 
 - UI changes require golden-file render tests under the policy in `tickets/README.md`; interaction logic still needs behavior assertions.
+
+## Resolution (2026-11-30)
+
+- Applied the wire-it option: discussion messages now carry the `quorum` parsed from their turn, activating the previously dead UI branches.
+- Engine tests assert the per-message value; fixture goldens cover the badge rendering.
+- Accepted low items: a steered/stale discussion reply still carries its parsed per-message vote while runtime quorum resets (display-only); no engine-to-screen test asserts the badge from an engine-populated message (fixture goldens cover rendering).
+
+Verification: verifier PASS; `bun test` and `bun run typecheck` clean; no `any`/new `as` in production changes.

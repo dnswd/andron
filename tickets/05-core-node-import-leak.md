@@ -1,7 +1,8 @@
 # 05 — `core` imports `node:crypto` and reads `process.cwd()`
 
 - **Severity:** Low
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `d13eb85`
 - **Area:** `src/core/engine.ts`, layering / testability
 - **Found:** 2026-11-30
 - **Evidence:** code inspection
@@ -71,3 +72,12 @@ Tradeoff: a small constructor API change touching every `new DiscussionEngine` c
 ## Notes
 
 `Date.now` is not a hard violation of the current wording; include clock injection only if deterministic time matters. The mandatory part is removing the `node:crypto` import and `process.cwd()` from core.
+
+## Resolution (2026-11-30)
+
+- Introduced `EngineEnvironment` with `sessionId`/`cwd`; `App` supplies `randomUUID()`/`process.cwd()` at the boundary, and resume state overrides them.
+- Removed the `node:crypto` import and direct `process.cwd()` access from core.
+- Added a core purity guard and updated `docs/ARCHITECTURE.md`.
+- Accepted low items: the purity guard is textual (misses alternate imports or `process` access); empty `sessionId`/`cwd` are not validated (caller responsibility).
+
+Verification: verifier PASS; `bun test` and `bun run typecheck` clean; no `any`/new `as` in production changes.
