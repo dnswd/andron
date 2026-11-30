@@ -741,6 +741,17 @@ describe("ToolPicker", () => {
 		expect(confirmed).toBe(false);
 		expect(cancelled).toBe(1);
 	});
+
+	test("renders the network tier for browser", () => {
+		const fake = new FakeTui();
+		const network: readonly ToolCatalogEntry[] = [
+			{ name: "browser", description: "Drive CDP", risk: "network", readOnly: false },
+		];
+		const picker = new ToolPicker(fake as unknown as TUI, network, [], () => {}, () => {});
+		const rendered = plain(picker.render(WIDTH));
+		expect(rendered).toContain("browser");
+		expect(rendered).toContain("network");
+	});
 });
 
 describe("MentionAutocompleteProvider", () => {

@@ -1,4 +1,4 @@
-export type ToolRisk = "read-only" | "mutating" | "host";
+export type ToolRisk = "read-only" | "mutating" | "host" | "network";
 
 export interface ToolSpec {
 	name: string;
@@ -9,8 +9,8 @@ export interface ToolSpec {
 	risk?: ToolRisk;
 	/** Per-call timeout override; defaults to the runner's tool timeout. */
 	timeoutMs?: number;
-	/** Clear per-session state (approval caches, etc.) before a new or resumed session. */
-	resetSession?(): void;
+	/** Clear per-session state (approval caches, tabs, etc.) before a new or resumed session. */
+	resetSession?(): void | Promise<void>;
 	execute(input: unknown, signal: AbortSignal): Promise<ToolExecutionResult>;
 }
 

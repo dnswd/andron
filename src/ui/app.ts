@@ -6,6 +6,7 @@ import { createReadTool } from "../adapters/tools/read.ts";
 import { createEditTool, createWriteTool } from "../adapters/tools/edit.ts";
 import { createGlobTool, createGrepTool } from "../adapters/tools/search.ts";
 import { createShellTool } from "../adapters/tools/shell.ts";
+import { createBrowserTool } from "../adapters/tools/browser.ts";
 import { ApprovalBroker } from "./discussion/approval.ts";
 import type { ConfigStore, StoredConfig } from "../adapters/config-store.ts";
 import { buildToolCatalog, filterToolNames, type ToolCatalogEntry, type ToolSpec } from "../core/tools.ts";
@@ -120,6 +121,7 @@ export class App implements Component {
 		stores: AppStores,
 		stored: StoredConfig | null,
 		sessions: readonly PersistedSessionState[],
+		browserCdpUrl?: string,
 	) {
 		this.#ui = ui;
 		this.#catalog = catalog;
@@ -141,6 +143,7 @@ export class App implements Component {
 				approve: (request, signal) => this.#approval.request(request, signal),
 			}),
 		);
+		if (browserCdpUrl) tools.push(createBrowserTool({ cdpUrl: browserCdpUrl }));
 		this.#toolCatalog = buildToolCatalog(tools);
 		this.#availableToolNames = this.#toolCatalog.map((entry) => entry.name);
 		this.#tools = tools;
@@ -234,7 +237,7 @@ export class App implements Component {
 			this.#showSetup();
 			return;
 		}
-		this.#resetTools();
+		await this.#resetTools();
 		const engine = new DiscussionEngine(sessionConfig, this.#runner);
 		this.#setupError = "";
 		this.#attach(engine, () => engine.start(), sessionConfig);
@@ -243,14 +246,19 @@ export class App implements Component {
 	async #openSession(state: PersistedSessionState): Promise<void> {
 		this.#config = state.config;
 		this.#artifactWarning = (await syncSessionArtifacts(this.#stores.artifacts, state)) ?? "";
-		this.#resetTools();
+		await this.#resetTools();
 		const engine = new DiscussionEngine(this.#config, this.#runner, state);
 		const active = state.phase === "discussion" || state.phase === "reporting";
 		this.#attach(engine, active ? () => engine.resume() : () => Promise.resolve(), state.config);
 	}
 
-	#resetTools(): void {
-		for (const tool of this.#tools) tool.resetSession?.();
+	async #resetTools(): Promise<void> {
+		await Promise.all(this.#tools.map((tool) => tool.resetSession?.()));
+	}
+
+	async #returnToSessions(): Promise<void> {
+		await this.#resetTools();
+		this.#showSessions();
 	}
 
 	#attach(engine: DiscussionEngine, run: () => Promise<void>, sessionConfig: SessionConfig): void {
@@ -263,7 +271,7 @@ export class App implements Component {
 			engine,
 			sessionConfig,
 			{
-				onReturnToSetup: () => this.#showSessions(),
+				onReturnToSetup: () => void this.#returnToSessions(),
 				onQuit: () => this.#finish(),
 			},
 			{ dir: artifactDir, warning: () => this.#artifactWarning || null },
@@ -285,6 +293,7 @@ export class App implements Component {
 	}
 
 	async flush(): Promise<void> {
+		await this.#resetTools();
 		await this.#persistence.flush();
 		await this.#stores.artifacts.flush();
 		await this.#stores.sessions.flush();

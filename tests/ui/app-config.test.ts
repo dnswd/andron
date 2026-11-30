@@ -129,6 +129,14 @@ describe("config load tool filtering", () => {
 		expect(enabled.participants[0]?.tools).toEqual(["shell"]);
 	});
 
+	test("keeps browser only when the CDP tool is available", () => {
+		const disabled = configFromStored(stored(["read", "browser"]), CATALOG, ["read"]);
+		const enabled = configFromStored(stored(["read", "browser"]), CATALOG, ["read", "browser"]);
+
+		expect(disabled.participants[0]?.tools).toEqual(["read"]);
+		expect(enabled.participants[0]?.tools).toEqual(["read", "browser"]);
+	});
+
 	test("omits the tools field when no configured name survives", () => {
 		const config = configFromStored(stored(["bash", "removed"]), CATALOG, ["read"]);
 		expect(config.participants[0]).not.toHaveProperty("tools");
@@ -165,6 +173,11 @@ describe("config load tool filtering", () => {
 			const rendered = plain(app.render(100));
 			expect(rendered).toContain("tools");
 			expect(rendered).toContain("read, bash");
+			app.handleInput("\x1b");
+			app.handleInput("\x11");
+			app.handleInput("r");
+			for (let index = 0; index < 8; index += 1) await Promise.resolve();
+			expect(plain(app.render(100))).toContain("setup");
 		} finally {
 			vi.useRealTimers();
 		}
@@ -172,7 +185,7 @@ describe("config load tool filtering", () => {
 });
 
 describe("App setup wiring", () => {
-	test("passes the build tool catalog into the participant form", () => {
+	test("passes the build tool catalog into the participant form", async () => {
 		const catalog = {
 			registry: { find: () => undefined, getAll: () => [] },
 			options: [
@@ -207,5 +220,32 @@ describe("App setup wiring", () => {
 		expect(picker).toMatch(/edit · mutating/u);
 		expect(picker).toMatch(/write · mutating/u);
 		expect(picker).toMatch(/shell · host/u);
+		expect(picker).not.toContain("browser");
+		await app.flush();
+	});
+
+	test("registers browser only when a CDP URL is configured", async () => {
+		const catalog = {
+			registry: { find: () => undefined, getAll: () => [] },
+			options: [
+				{
+					key: "fixture/model-1",
+					provider: "fixture",
+					id: "model-1",
+					name: "Model",
+					contextWindow: null,
+					maxTokens: null,
+				},
+			],
+		} as unknown as Catalog;
+		const app = new App(makeUi(), catalog, makeStores(), null, [], "http://127.0.0.1:9222");
+		app.handleInput("e");
+		for (let index = 0; index < 3; index += 1) app.handleInput("\t");
+		app.handleInput("\r");
+		const picker = plain(app.render(100));
+		expect(picker).toContain("of 7 enabled");
+		expect(picker).toContain("[ ] browser");
+		expect(picker).toMatch(/browser · network/u);
+		await app.flush();
 	});
 });

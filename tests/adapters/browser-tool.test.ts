@@ -1,0 +1,1000 @@
+import { describe, expect, test } from "bun:test";
+import { isRecord } from "../../src/core/guards.ts";
+import {
+	attachCdp,
+	CdpAbortError,
+	CdpAttachError,
+	CdpClosedError,
+	CdpCommandError,
+	CdpConnectionError,
+	CdpClient,
+	CdpTimeoutError,
+	createWebSocketTransport,
+	type CdpAttachOptions,
+	type CdpTimer,
+	type CdpTransport,
+} from "../../src/adapters/browser/cdp.ts";
+import {
+	BrowserTool,
+	createBrowserTool,
+	MAX_BROWSER_EVAL_BYTES,
+	MAX_BROWSER_SNAPSHOT_BYTES,
+	UNTRUSTED_CONTENT_END,
+	UNTRUSTED_CONTENT_START,
+	type BrowserToolOptions,
+} from "../../src/adapters/tools/browser.ts";
+
+type Message = Record<string, unknown>;
+type Reply = { result?: unknown; error?: { code: number; message: string } };
+
+function record(value: unknown): Message {
+	if (!isRecord(value)) throw new Error("expected object");
+	return value;
+}
+
+function messageOf(data: string): Message {
+	return record(JSON.parse(data));
+}
+
+function idOf(message: Message): number {
+	const id = message.id;
+	if (typeof id !== "number") throw new Error("missing id");
+	return id;
+}
+
+class ScriptedTransport implements CdpTransport {
+	sent: Message[] = [];
+	closed = false;
+	#responder: (message: Message) => Reply | undefined;
+	#onMessage: ((data: string) => void) | undefined;
+	#onClose: (() => void) | undefined;
+	#onError: ((error: Error) => void) | undefined;
+
+	constructor(responder: (message: Message) => Reply | undefined) {
+		this.#responder = responder;
+	}
+
+	onMessage(handler: (data: string) => void): void {
+		this.#onMessage = handler;
+	}
+
+	onClose(handler: () => void): void {
+		this.#onClose = handler;
+	}
+
+	onError(handler: (error: Error) => void): void {
+		this.#onError = handler;
+	}
+
+	send(data: string): void {
+		const message = messageOf(data);
+		this.sent.push(message);
+		const reply = this.#responder(message);
+		if (reply) {
+			queueMicrotask(() => this.emitMessage(JSON.stringify({ id: message.id, ...reply })));
+		}
+	}
+
+	close(): void {
+		this.closed = true;
+	}
+
+	emitMessage(data: string): void {
+		this.#onMessage?.(data);
+	}
+
+	emitClose(): void {
+		this.#onClose?.();
+	}
+
+	emitError(error: Error): void {
+		this.#onError?.(error);
+	}
+}
+
+const BASE_REPLIES: Record<string, Reply> = {
+	"Target.createTarget": { result: { targetId: "target-1" } },
+	"Target.attachToTarget": { result: { sessionId: "session-1" } },
+	"Runtime.evaluate": { result: { result: { type: "number", value: 1 } } },
+};
+
+function baseReply(message: Message): Reply | undefined {
+	if (typeof message.method === "string") return BASE_REPLIES[message.method];
+	return undefined;
+}
+
+function discovery(urls: string[], webSocketDebuggerUrl = "ws://debug") {
+	return async (url: string): Promise<Response> => {
+		urls.push(url);
+		return new Response(JSON.stringify({ webSocketDebuggerUrl }), { status: 200 });
+	};
+}
+
+async function fakeAttach(
+	responder: (message: Message) => Reply | undefined = baseReply,
+	options: Partial<CdpAttachOptions> = {},
+): Promise<{ client: CdpClient; transport: ScriptedTransport; urls: string[] }> {
+	const transport = new ScriptedTransport(responder);
+	const urls: string[] = [];
+	const client = await attachCdp("http://127.0.0.1:9222///", {
+		fetchDiscovery: discovery(urls),
+		transportFactory: () => transport,
+		commandTimeoutMs: 100,
+		...options,
+	});
+	return { client, transport, urls };
+}
+
+async function settle(): Promise<void> {
+	for (let index = 0; index < 8; index += 1) await Promise.resolve();
+}
+
+describe("CDP attach", () => {
+	test("normalizes the discovery URL, creates one flattened session, and sends page commands with it", async () => {
+		const { client, transport, urls } = await fakeAttach();
+		expect(urls).toEqual(["http://127.0.0.1:9222/json/version"]);
+		expect(transport.sent[0]).toMatchObject({
+			method: "Target.createTarget",
+			params: { url: "about:blank" },
+		});
+		expect(transport.sent[0]).not.toHaveProperty("sessionId");
+		expect(transport.sent[1]).toMatchObject({
+			method: "Target.attachToTarget",
+			params: { targetId: "target-1", flatten: true },
+		});
+		expect(transport.sent[1]).not.toHaveProperty("sessionId");
+
+		await expect(client.send("Runtime.evaluate", { expression: "1" })).resolves.toEqual({
+			result: { type: "number", value: 1 },
+		});
+		expect(transport.sent[2]).toMatchObject({
+			method: "Runtime.evaluate",
+			params: { expression: "1" },
+			sessionId: "session-1",
+		});
+		await client.dispose();
+	});
+
+	test("reports discovery failures as typed attach errors", async () => {
+		await expect(
+			attachCdp("http://cdp", { fetchDiscovery: async () => new Response("no", { status: 503 }) }),
+		).rejects.toBeInstanceOf(CdpAttachError);
+		await expect(
+			attachCdp("http://cdp", {
+				fetchDiscovery: async () => {
+					throw new Error("refused");
+				},
+			}),
+		).rejects.toBeInstanceOf(CdpAttachError);
+		await expect(
+			attachCdp("http://cdp", {
+				fetchDiscovery: async () => new Response("{broken", { status: 200 }),
+			}),
+		).rejects.toBeInstanceOf(CdpAttachError);
+		await expect(
+			attachCdp("http://cdp", {
+				fetchDiscovery: async () => new Response(JSON.stringify({ Browser: "x" }), { status: 200 }),
+			}),
+		).rejects.toBeInstanceOf(CdpAttachError);
+		const controller = new AbortController();
+		controller.abort();
+		await expect(attachCdp("http://cdp", {}, controller.signal)).rejects.toBeInstanceOf(CdpAbortError);
+	});
+
+	test("turns an abort raised during discovery into an abort error", async () => {
+		const controller = new AbortController();
+		await expect(
+			attachCdp(
+				"http://cdp",
+				{
+					fetchDiscovery: async () => {
+						controller.abort();
+						throw new Error("aborted");
+					},
+				},
+				controller.signal,
+			),
+		).rejects.toBeInstanceOf(CdpAbortError);
+	});
+
+	test("reports transport factory failures", async () => {
+		const urls: string[] = [];
+		await expect(
+			attachCdp("http://cdp", {
+				fetchDiscovery: discovery(urls),
+				transportFactory: () => {
+					throw new Error("ws failed");
+				},
+			}),
+		).rejects.toBeInstanceOf(CdpAttachError);
+		const controller = new AbortController();
+		await expect(
+			attachCdp(
+				"http://cdp",
+				{
+					fetchDiscovery: discovery(urls),
+					transportFactory: () => {
+						controller.abort();
+						throw new Error("ws failed");
+					},
+				},
+				controller.signal,
+			),
+		).rejects.toBeInstanceOf(CdpAbortError);
+	});
+
+	test("fails attach when target or session ids are missing", async () => {
+		const noTarget = new ScriptedTransport((message) =>
+			message.method === "Target.createTarget" ? { result: {} } : undefined,
+		);
+		await expect(
+			attachCdp("http://cdp", {
+				fetchDiscovery: discovery([]),
+				transportFactory: () => noTarget,
+			}),
+		).rejects.toBeInstanceOf(CdpAttachError);
+		expect(noTarget.closed).toBe(true);
+
+		const noSession = new ScriptedTransport((message) => {
+			if (message.method === "Target.createTarget") return { result: { targetId: "t" } };
+			if (message.method === "Target.attachToTarget") return { result: {} };
+			return undefined;
+		});
+		await expect(
+			attachCdp("http://cdp", {
+				fetchDiscovery: discovery([]),
+				transportFactory: () => noSession,
+			}),
+		).rejects.toBeInstanceOf(CdpAttachError);
+	});
+
+	test("propagates CDP command errors during initialize", async () => {
+		const transport = new ScriptedTransport(() => ({ error: { code: -32000, message: "nope" } }));
+		await expect(
+			attachCdp("http://cdp", {
+				fetchDiscovery: discovery([]),
+				transportFactory: () => transport,
+			}),
+		).rejects.toBeInstanceOf(CdpCommandError);
+	});
+
+	test("wraps transport send failures during initialize", async () => {
+		class ThrowingTransport extends ScriptedTransport {
+			override send(): void {
+				throw new Error("socket gone");
+			}
+		}
+		const transport = new ThrowingTransport(baseReply);
+		await expect(
+			attachCdp("http://cdp", {
+				fetchDiscovery: discovery([]),
+				transportFactory: () => transport,
+			}),
+		).rejects.toBeInstanceOf(CdpConnectionError);
+	});
+});
+
+describe("CdpClient", () => {
+	test("frames ids, serializes the command queue, and ignores events/malformed frames", async () => {
+		const transport = new ScriptedTransport((message) => {
+			if (message.method === "A" || message.method === "B") return undefined;
+			return baseReply(message);
+		});
+		const client = CdpClient.fromTransport(transport, 100);
+		const first = client.send("A");
+		const second = client.send("B");
+		await settle();
+		expect(transport.sent.map((message) => message.method)).toEqual(["A"]);
+		expect(idOf(transport.sent[0] ?? {})).toBe(1);
+
+		transport.emitMessage("not json");
+		transport.emitMessage(JSON.stringify({ id: 999, result: "orphan" }));
+		transport.emitMessage(JSON.stringify({ method: "Page.loadEventFired" }));
+		transport.emitMessage(JSON.stringify({ id: 1, result: "a" }));
+		await expect(first).resolves.toBe("a");
+		await settle();
+		expect(transport.sent.map((message) => message.method)).toEqual(["A", "B"]);
+		transport.emitMessage(JSON.stringify({ id: 2, result: "b" }));
+		await expect(second).resolves.toBe("b");
+		await client.dispose();
+	});
+
+	test("surfaces CDP error responses with the command name and code", async () => {
+		const transport = new ScriptedTransport((message) =>
+			message.method === "Explode" ? { error: { code: -32000, message: "boom" } } : undefined,
+		);
+		const client = CdpClient.fromTransport(transport, 100);
+		try {
+			await client.send("Explode");
+			throw new Error("expected rejection");
+		} catch (error) {
+			expect(error).toBeInstanceOf(CdpCommandError);
+			if (error instanceof CdpCommandError) {
+				expect(error.method).toBe("Explode");
+				expect(error.code).toBe(-32000);
+				expect(error.message).toContain("boom");
+			}
+		}
+		await client.dispose();
+	});
+
+	test("reports send failures and pre-aborted commands", async () => {
+		class ThrowingTransport extends ScriptedTransport {
+			override send(): void {
+				throw new Error("send failed");
+			}
+		}
+		const client = CdpClient.fromTransport(new ThrowingTransport(baseReply), 100);
+		await expect(client.send("X")).rejects.toBeInstanceOf(CdpConnectionError);
+		await client.dispose();
+
+		const transport = new ScriptedTransport(baseReply);
+		const healthy = CdpClient.fromTransport(transport, 100);
+		const controller = new AbortController();
+		controller.abort();
+		await expect(healthy.send("X", {}, controller.signal)).rejects.toBeInstanceOf(CdpAbortError);
+		expect(transport.sent).toHaveLength(0);
+		await healthy.dispose();
+	});
+
+	test("aborts an in-flight command and ignores a late response", async () => {
+		const transport = new ScriptedTransport(() => undefined);
+		const client = CdpClient.fromTransport(transport, 100);
+		const controller = new AbortController();
+		const pending = client.send("Slow", {}, controller.signal);
+		await settle();
+		controller.abort();
+		await expect(pending).rejects.toBeInstanceOf(CdpAbortError);
+		transport.emitMessage(JSON.stringify({ id: idOf(transport.sent[0] ?? {}), result: "late" }));
+		await client.dispose();
+	});
+
+	test("times out a command without a response", async () => {
+		const armed = Promise.withResolvers<void>();
+		let fire: (() => void) | undefined;
+		const clock = {
+			setTimeout: (callback: () => void): CdpTimer => {
+				fire = callback;
+				armed.resolve();
+				return 0;
+			},
+			clearTimeout: (): void => {},
+		};
+		const transport = new ScriptedTransport(() => undefined);
+		const client = CdpClient.fromTransport(transport, 20, clock);
+		const pending = client.send("Slow");
+		await armed.promise;
+		fire?.();
+		let failure: unknown;
+		try {
+			await pending;
+		} catch (error) {
+			failure = error;
+		}
+		expect(failure).toBeInstanceOf(CdpTimeoutError);
+		await client.dispose();
+	});
+
+	test("rejects pending commands when the transport closes or errors", async () => {
+		const closedTransport = new ScriptedTransport(() => undefined);
+		const closedClient = CdpClient.fromTransport(closedTransport, 100);
+		const pendingClose = closedClient.send("Slow");
+		await settle();
+		closedTransport.emitClose();
+		await expect(pendingClose).rejects.toBeInstanceOf(CdpConnectionError);
+		await expect(closedClient.send("Again")).rejects.toBeInstanceOf(CdpClosedError);
+		closedTransport.emitError(new Error("ignored after close"));
+
+		const errorTransport = new ScriptedTransport(() => undefined);
+		const errorClient = CdpClient.fromTransport(errorTransport, 100);
+		const pendingError = errorClient.send("Slow");
+		await settle();
+		errorTransport.emitError(new Error("boom"));
+		await expect(pendingError).rejects.toBeInstanceOf(CdpConnectionError);
+		await errorClient.dispose();
+	});
+
+	test("dispose closes the target, rejects pending commands, and is idempotent", async () => {
+		const transport = new ScriptedTransport((message) =>
+			message.method === "Runtime.evaluate" ? undefined : baseReply(message),
+		);
+		const client = CdpClient.fromTransport(transport, 100);
+		await client.initialize(undefined);
+		const pending = client.send("Runtime.evaluate");
+		await settle();
+		await client.dispose();
+		await expect(pending).rejects.toBeInstanceOf(CdpClosedError);
+		expect(transport.closed).toBe(true);
+		expect(transport.sent.at(-1)).toMatchObject({
+			method: "Target.closeTarget",
+			params: { targetId: "target-1" },
+		});
+		await client.dispose();
+		transport.emitClose();
+		transport.emitError(new Error("late"));
+	});
+
+	test("dispose without an initialized target just closes the transport", async () => {
+		const transport = new ScriptedTransport(baseReply);
+		const client = CdpClient.fromTransport(transport, 100);
+		await client.dispose();
+		expect(transport.closed).toBe(true);
+		expect(transport.sent).toHaveLength(0);
+	});
+});
+
+class FakeWebSocket {
+	static instances: FakeWebSocket[] = [];
+	readonly url: string;
+	sent: string[] = [];
+	closed = false;
+	#listeners = new Map<string, Array<(event: { data?: unknown }) => void>>();
+
+	constructor(url: string) {
+		this.url = url;
+		FakeWebSocket.instances.push(this);
+	}
+
+	addEventListener(type: string, listener: (event: { data?: unknown }) => void): void {
+		const handlers = this.#listeners.get(type) ?? [];
+		handlers.push(listener);
+		this.#listeners.set(type, handlers);
+	}
+
+	send(data: string): void {
+		this.sent.push(data);
+	}
+
+	close(): void {
+		this.closed = true;
+	}
+
+	emit(type: string, event: { data?: unknown } = {}): void {
+		for (const listener of this.#listeners.get(type) ?? []) listener(event);
+	}
+}
+
+describe("createWebSocketTransport", () => {
+	test("waits for open, forwards string messages, and closes", async () => {
+		const original = globalThis.WebSocket;
+		try {
+			Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: FakeWebSocket });
+			const connecting = createWebSocketTransport("ws://debug");
+			const socket = FakeWebSocket.instances.at(-1);
+			if (!socket) throw new Error("missing fake socket");
+			socket.emit("open");
+			const transport = await connecting;
+
+			let message = "";
+			transport.onMessage((data) => {
+				message = data;
+			});
+			socket.emit("message", { data: "hello" });
+			expect(message).toBe("hello");
+			socket.emit("message", { data: new Uint8Array([1, 2]) });
+			expect(message).toBe("hello");
+
+			let closed = 0;
+			transport.onClose(() => {
+				closed += 1;
+			});
+			socket.emit("close");
+			expect(closed).toBe(1);
+
+			let error: Error | undefined;
+			transport.onError((value) => {
+				error = value;
+			});
+			socket.emit("error");
+			expect(error).toBeInstanceOf(CdpConnectionError);
+
+			transport.send("payload");
+			expect(socket.sent).toEqual(["payload"]);
+			transport.close();
+			expect(socket.closed).toBe(true);
+
+			const failing = createWebSocketTransport("ws://dead");
+			const deadSocket = FakeWebSocket.instances.at(-1);
+			if (!deadSocket) throw new Error("missing dead socket");
+			deadSocket.emit("error");
+			await expect(failing).rejects.toBeInstanceOf(CdpConnectionError);
+		} finally {
+			Object.defineProperty(globalThis, "WebSocket", { configurable: true, value: original });
+		}
+	});
+});
+
+describe("CdpClient dispose edge", () => {
+	test("ignores a transport failure while closing the target", async () => {
+		class CloseThrowingTransport extends ScriptedTransport {
+			override send(data: string): void {
+				if (messageOf(data).method === "Target.closeTarget") throw new Error("target gone");
+				super.send(data);
+			}
+		}
+		const transport = new CloseThrowingTransport(baseReply);
+		const client = CdpClient.fromTransport(transport, 100);
+		await client.initialize(undefined);
+		await client.dispose();
+		expect(transport.closed).toBe(true);
+	});
+});
+
+interface BrowserHarness {
+	tool: BrowserTool;
+	transport: ScriptedTransport;
+	urls: string[];
+	factoryCalls(): number;
+}
+
+function makeBrowserTool(
+	responder: (message: Message) => Reply | undefined,
+	options: Partial<BrowserToolOptions> = {},
+): BrowserHarness {
+	const transport = new ScriptedTransport((message) => {
+		if (typeof message.method === "string" && message.method.startsWith("Target.")) return baseReply(message);
+		return responder(message);
+	});
+	const urls: string[] = [];
+	let calls = 0;
+	const tool = createBrowserTool({
+		cdpUrl: "http://cdp",
+		fetchDiscovery: discovery(urls),
+		transportFactory: () => {
+			calls += 1;
+			return transport;
+		},
+		commandTimeoutMs: 100,
+		...options,
+	});
+	return { tool, transport, urls, factoryCalls: () => calls };
+}
+
+function signal(): AbortSignal {
+	return new AbortController().signal;
+}
+
+function evaluateReply(value: unknown): Reply {
+	return { result: { result: { type: "object", value } } };
+}
+
+describe("browser ToolSpec", () => {
+	test("exposes the action schema and network risk", () => {
+		const { tool } = makeBrowserTool(() => undefined);
+		expect(tool.name).toBe("browser");
+		expect(tool.risk).toBe("network");
+		expect(tool.description).toContain("screenshots are not supported");
+		const properties = record(tool.parameters.properties);
+		const action = record(properties.action);
+		expect(action.enum).toEqual(["navigate", "snapshot", "click", "type", "eval"]);
+	});
+
+	test("attaches lazily and returns a delimited, bounded snapshot", async () => {
+		const { tool, transport, urls, factoryCalls } = makeBrowserTool(
+			() =>
+				evaluateReply({
+					url: "http://fixture/",
+					title: "Fixture",
+					text: "Hello page with a very long tail",
+				}),
+			{ snapshotMaxBytes: 11 },
+		);
+		expect(factoryCalls()).toBe(0);
+		const result = await tool.execute({ action: "snapshot" }, signal());
+		expect(factoryCalls()).toBe(1);
+		expect(urls).toEqual(["http://cdp/json/version"]);
+		expect(result.isError).toBeUndefined();
+		expect(result.content).toContain(UNTRUSTED_CONTENT_START);
+		expect(result.content).toContain("URL: http://fixture/");
+		expect(result.content).toContain("TITLE: Fixture");
+		expect(result.content).toContain("Hello page ");
+		expect(result.content).toContain("[snapshot truncated]");
+		expect(result.content).toContain(UNTRUSTED_CONTENT_END);
+		expect(result.content).not.toContain("very long tail");
+		expect(transport.sent.at(-1)).toMatchObject({ method: "Runtime.evaluate", sessionId: "session-1" });
+	});
+
+	test("waits for readyState, then returns a delimited snapshot", async () => {
+		const states = ["loading", "complete"];
+		const okHarness = makeBrowserTool(
+			(message) => {
+				if (message.method === "Page.navigate") return { result: { frameId: "frame-1" } };
+				if (message.method !== "Runtime.evaluate") return undefined;
+				const expression = record(message.params).expression;
+				if (expression === "document.readyState") {
+					return { result: { result: { type: "string", value: states.shift() } } };
+				}
+				return evaluateReply({ url: "http://fixture/", title: "Fixture", text: "Loaded text" });
+			},
+			{ navigatePollMs: 0 },
+		);
+		const navigated = await okHarness.tool.execute({ action: "navigate", url: "http://fixture/" }, signal());
+		expect(navigated.isError).toBeUndefined();
+		expect(navigated.content).toContain("Navigated to http://fixture/.");
+		expect(navigated.content).toContain("TITLE: Fixture");
+		expect(navigated.content).toContain("Loaded text");
+		expect(navigated.content).toContain(UNTRUSTED_CONTENT_START);
+		expect(okHarness.transport.sent.find((message) => message.method === "Page.navigate")).toMatchObject({
+			params: { url: "http://fixture/" },
+			sessionId: "session-1",
+		});
+	});
+
+	test("retries while the navigation context settles and times out when it never completes", async () => {
+		let settling = true;
+		const retry = makeBrowserTool(
+			(message) => {
+				if (message.method === "Page.navigate") return { result: { frameId: "frame-1" } };
+				if (message.method !== "Runtime.evaluate") return undefined;
+				const expression = record(message.params).expression;
+				if (expression !== "document.readyState") {
+					return evaluateReply({ url: "http://fixture/", title: "Fixture", text: "Ready" });
+				}
+				if (settling) {
+					settling = false;
+					return { result: { exceptionDetails: { text: "Cannot find context" } } };
+				}
+				return { result: { result: { type: "string", value: "complete" } } };
+			},
+			{ navigatePollMs: 0 },
+		);
+		const recovered = await retry.tool.execute({ action: "navigate", url: "http://fixture/" }, signal());
+		expect(recovered.isError).toBeUndefined();
+		expect(recovered.content).toContain("Ready");
+
+		const timeout = makeBrowserTool(
+			(message) => {
+				if (message.method === "Page.navigate") return { result: { frameId: "frame-1" } };
+				if (message.method !== "Runtime.evaluate") return undefined;
+				const expression = record(message.params).expression;
+				if (expression !== "document.readyState") return undefined;
+				return { result: { result: { type: "string", value: "loading" } } };
+			},
+			{ navigateTimeoutMs: 3, navigatePollMs: 1, sleep: async () => {} },
+		);
+		const timedOut = await timeout.tool.execute({ action: "navigate", url: "http://slow/" }, signal());
+		expect(timedOut.isError).toBe(true);
+		expect(timedOut.content).toContain("page did not finish loading within 3ms");
+	});
+
+	test("reports page navigation errors", async () => {
+		const errorHarness = makeBrowserTool((message) =>
+			message.method === "Page.navigate" ? { result: { errorText: "net::ERR_FAILED" } } : undefined,
+		);
+		const failed = await errorHarness.tool.execute({ action: "navigate", url: "http://bad/" }, signal());
+		expect(failed.isError).toBe(true);
+		expect(failed.content).toContain("navigation failed: net::ERR_FAILED");
+
+		const malformed = makeBrowserTool((message) =>
+			message.method === "Page.navigate" ? { result: "not an object" } : undefined,
+		);
+		const bad = await malformed.tool.execute({ action: "navigate", url: "http://bad/" }, signal());
+		expect(bad.isError).toBe(true);
+		expect(bad.content).toContain("malformed response");
+	});
+
+	test("clicks by selector and reports missing or failed elements", async () => {
+		const { tool, transport } = makeBrowserTool(() => evaluateReply({ ok: true }));
+		await expect(tool.execute({ action: "click", selector: "#go" }, signal())).resolves.toEqual({
+			content: "Clicked #go.",
+		});
+		const expression = record(record(transport.sent.at(-1) ?? {}).params).expression;
+		expect(expression).toContain('document.querySelector("#go")');
+
+		const missing = makeBrowserTool(() => evaluateReply({ ok: false, error: "selector not found" }));
+		const missingResult = await missing.tool.execute({ action: "click", selector: "#nope" }, signal());
+		expect(missingResult.isError).toBe(true);
+		expect(missingResult.content).toContain("selector not found");
+
+		const generic = makeBrowserTool(() => evaluateReply({ ok: false }));
+		const genericResult = await generic.tool.execute({ action: "click", selector: "#nope" }, signal());
+		expect(genericResult.isError).toBe(true);
+		expect(genericResult.content).toContain("click failed");
+	});
+
+	test("types into a selector and reports failures", async () => {
+		const { tool, transport } = makeBrowserTool(() => evaluateReply({ ok: true }));
+		await expect(tool.execute({ action: "type", selector: "#name", text: 'Ada "Lovelace"' }, signal())).resolves.toEqual({
+			content: "Typed into #name.",
+		});
+		const expression = record(record(transport.sent.at(-1) ?? {}).params).expression;
+		expect(expression).toContain('document.querySelector("#name")');
+		expect(expression).toContain('"Ada \\"Lovelace\\""');
+
+		const failed = makeBrowserTool(() => evaluateReply({ ok: false }));
+		const result = await failed.tool.execute({ action: "type", selector: "#name", text: "x" }, signal());
+		expect(result.isError).toBe(true);
+		expect(result.content).toContain("type failed");
+	});
+
+	test("evals strings, objects, and undefined with bounded output", async () => {
+		const replies: Reply[] = [
+			{ result: { result: { type: "string", value: "ANSWER" } } },
+			evaluateReply({ a: 1 }),
+			{ result: { result: { type: "undefined" } } },
+		];
+		const { tool } = makeBrowserTool(() => replies.shift(), { evalMaxBytes: 4 });
+		const first = await tool.execute({ action: "eval", expression: "1" }, signal());
+		expect(first.content).toContain("UNTRUSTED EVAL RESULT");
+		expect(first.content).toContain("ANSW");
+		expect(first.content).toContain("[eval result truncated]");
+		expect(first.content).toContain("END UNTRUSTED EVAL RESULT");
+
+		const second = await tool.execute({ action: "eval", expression: "2" }, signal());
+		expect(second.content).toContain('{"a');
+		const third = await tool.execute({ action: "eval", expression: "3" }, signal());
+		expect(third.content).toContain("unde");
+	});
+
+	test("turns evaluation exceptions and malformed results into tool errors", async () => {
+		const cases: Array<(message: Message) => Reply | undefined> = [
+			() => ({ result: "bad" }),
+			() => ({ result: {} }),
+			() => ({
+				result: {
+					exceptionDetails: { text: "Uncaught", exception: { description: "Error: page broke" } },
+				},
+			}),
+			() => ({ result: { exceptionDetails: { text: "Uncaught text" } } }),
+			() => ({ result: { exceptionDetails: {} } }),
+		];
+		const messages = ["malformed response", "returned no result", "page broke", "Uncaught text", "page evaluation failed"];
+		for (let index = 0; index < cases.length; index += 1) {
+			const { tool } = makeBrowserTool(cases[index] ?? (() => undefined));
+			const result = await tool.execute({ action: "snapshot" }, signal());
+			expect(result.isError).toBe(true);
+			expect(result.content).toContain(messages[index] ?? "");
+		}
+	});
+
+	test("rejects invalid inputs without attaching", async () => {
+		const { tool, factoryCalls } = makeBrowserTool(() => undefined);
+		const inputs: unknown[] = [
+			undefined,
+			{},
+			{ action: "wat" },
+			{ action: "navigate" },
+			{ action: "click" },
+			{ action: "type", selector: "#x" },
+			{ action: "type" },
+			{ action: "eval" },
+		];
+		for (const input of inputs) {
+			const result = await tool.execute(input, signal());
+			expect(result.isError).toBe(true);
+		}
+		expect(factoryCalls()).toBe(0);
+	});
+});
+
+describe("browser ToolSpec failures and lifecycle", () => {
+	test("rejects a pre-aborted execute without attaching", async () => {
+		const { tool, factoryCalls } = makeBrowserTool(() => evaluateReply({}));
+		const controller = new AbortController();
+		controller.abort();
+		const result = await tool.execute({ action: "snapshot" }, controller.signal);
+		expect(result.isError).toBe(true);
+		expect(result.content).toContain("CDP operation aborted");
+		expect(factoryCalls()).toBe(0);
+	});
+
+	test("aborts an in-flight action", async () => {
+		const runtimeSent = Promise.withResolvers<void>();
+		const { tool } = makeBrowserTool((message) => {
+			if (message.method === "Runtime.evaluate") runtimeSent.resolve();
+			return undefined;
+		});
+		const controller = new AbortController();
+		const running = tool.execute({ action: "snapshot" }, controller.signal);
+		await runtimeSent.promise;
+		controller.abort();
+		const result = await running;
+		expect(result.isError).toBe(true);
+		expect(result.content).toContain("CDP command aborted");
+	});
+
+	test("surfaces transport close and error while a command is pending", async () => {
+		const closedRuntime = Promise.withResolvers<void>();
+		const closed = makeBrowserTool((message) => {
+			if (message.method === "Runtime.evaluate") closedRuntime.resolve();
+			return undefined;
+		});
+		const closedRun = closed.tool.execute({ action: "snapshot" }, signal());
+		await closedRuntime.promise;
+		closed.transport.emitClose();
+		const closedResult = await closedRun;
+		expect(closedResult.isError).toBe(true);
+		expect(closedResult.content).toContain("CDP connection closed");
+
+		const errorRuntime = Promise.withResolvers<void>();
+		const errored = makeBrowserTool((message) => {
+			if (message.method === "Runtime.evaluate") errorRuntime.resolve();
+			return undefined;
+		});
+		const errorRun = errored.tool.execute({ action: "snapshot" }, signal());
+		await errorRuntime.promise;
+		errored.transport.emitError(new Error("boom"));
+		const errorResult = await errorRun;
+		expect(errorResult.isError).toBe(true);
+		expect(errorResult.content).toContain("CDP connection error: boom");
+	});
+
+	test("times out an action with the injected clock", async () => {
+		const runtimeSent = Promise.withResolvers<void>();
+		const callbacks: Array<() => void> = [];
+		const clock = {
+			setTimeout: (callback: () => void): CdpTimer => {
+				callbacks.push(callback);
+				return 0;
+			},
+			clearTimeout: (): void => {},
+		};
+		const transport = new ScriptedTransport((message) => {
+			if (typeof message.method === "string" && message.method.startsWith("Target.")) return baseReply(message);
+			if (message.method === "Runtime.evaluate") runtimeSent.resolve();
+			return undefined;
+		});
+		const tool = createBrowserTool({
+			cdpUrl: "http://cdp",
+			fetchDiscovery: discovery([]),
+			transportFactory: () => transport,
+			commandTimeoutMs: 20,
+			clock,
+		});
+		const running = tool.execute({ action: "snapshot" }, signal());
+		await runtimeSent.promise;
+		for (const callback of callbacks) callback();
+		const result = await running;
+		expect(result.isError).toBe(true);
+		expect(result.content).toContain("timed out after 20ms");
+	});
+
+	test("returns discovery failures and retries after a transient attach failure", async () => {
+		const failed = createBrowserTool({
+			cdpUrl: "http://cdp",
+			fetchDiscovery: async () => new Response("nope", { status: 502 }),
+		});
+		const failedResult = await failed.execute({ action: "snapshot" }, signal());
+		expect(failedResult.isError).toBe(true);
+		expect(failedResult.content).toContain("HTTP 502");
+
+		const transport = new ScriptedTransport((message) => {
+			if (typeof message.method === "string" && message.method.startsWith("Target.")) return baseReply(message);
+			return evaluateReply({ url: "http://fixture/", title: "Fixture", text: "ok" });
+		});
+		let calls = 0;
+		const retrying = createBrowserTool({
+			cdpUrl: "http://cdp",
+			fetchDiscovery: discovery([]),
+			transportFactory: () => {
+				calls += 1;
+				if (calls === 1) throw new Error("transient");
+				return transport;
+			},
+		});
+		const first = await retrying.execute({ action: "snapshot" }, signal());
+		expect(first.isError).toBe(true);
+		expect(first.content).toContain("transient");
+		const second = await retrying.execute({ action: "snapshot" }, signal());
+		expect(second.isError).toBeUndefined();
+		expect(second.content).toContain("ok");
+		expect(calls).toBe(2);
+	});
+
+	test("dispose closes the tab, is idempotent, and blocks later execution", async () => {
+		const { tool, transport } = makeBrowserTool(() => evaluateReply({ url: "", title: "", text: "ok" }));
+		await tool.execute({ action: "snapshot" }, signal());
+		await tool.dispose();
+		expect(transport.closed).toBe(true);
+		expect(transport.sent.at(-1)).toMatchObject({ method: "Target.closeTarget" });
+		await tool.dispose();
+		const after = await tool.execute({ action: "snapshot" }, signal());
+		expect(after.isError).toBe(true);
+		expect(after.content).toContain("browser tool is disposed");
+	});
+
+	test("dispose before any attach does not connect", async () => {
+		const { tool, factoryCalls } = makeBrowserTool(() => evaluateReply({}));
+		await tool.dispose();
+		expect(factoryCalls()).toBe(0);
+		const result = await tool.execute({ action: "snapshot" }, signal());
+		expect(result.isError).toBe(true);
+		expect(result.content).toContain("browser tool is disposed");
+	});
+
+	test("dispose waits for an in-flight attach", async () => {
+		const gate = Promise.withResolvers<CdpTransport>();
+		const transport = new ScriptedTransport((message) => {
+			if (typeof message.method === "string" && message.method.startsWith("Target.")) return baseReply(message);
+			return evaluateReply({ url: "", title: "", text: "ok" });
+		});
+		const tool = createBrowserTool({
+			cdpUrl: "http://cdp",
+			fetchDiscovery: discovery([]),
+			transportFactory: () => gate.promise,
+		});
+		const running = tool.execute({ action: "snapshot" }, signal());
+		await Promise.resolve();
+		const disposing = tool.dispose();
+		gate.resolve(transport);
+		await disposing;
+		await running;
+		expect(transport.closed).toBe(true);
+	});
+});
+
+describe("browser ToolSpec dispose during failed attach", () => {
+	test("swallows a pending attach rejection while disposing", async () => {
+		const gate = Promise.withResolvers<CdpTransport>();
+		const tool = createBrowserTool({
+			cdpUrl: "http://cdp",
+			fetchDiscovery: discovery([]),
+			transportFactory: () => gate.promise,
+		});
+		const running = tool.execute({ action: "snapshot" }, signal());
+		await Promise.resolve();
+		const disposing = tool.dispose();
+		gate.reject(new Error("attach failed"));
+		await disposing;
+		const result = await running;
+		expect(result.isError).toBe(true);
+	});
+});
+
+describe("CDP default discovery", () => {
+	test("calls fetch with the discovery URL and abort signal", async () => {
+		const original = globalThis.fetch;
+		const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
+		try {
+			Object.defineProperty(globalThis, "fetch", {
+				configurable: true,
+				value: async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+					calls.push({ url: String(input), init });
+					return new Response(JSON.stringify({ webSocketDebuggerUrl: "ws://debug" }), { status: 200 });
+				},
+			});
+			const transport = new ScriptedTransport(baseReply);
+			const controller = new AbortController();
+			const client = await attachCdp("http://cdp", { transportFactory: () => transport }, controller.signal);
+			expect(calls).toHaveLength(1);
+			expect(calls[0]?.url).toBe("http://cdp/json/version");
+			expect(calls[0]?.init?.signal).toBe(controller.signal);
+			await client.dispose();
+		} finally {
+			Object.defineProperty(globalThis, "fetch", { configurable: true, value: original });
+		}
+	});
+});
+
+describe("browser ToolSpec resetSession", () => {
+	test("closes the tab and reattaches on the next session", async () => {
+		const transports: ScriptedTransport[] = [];
+		let calls = 0;
+		const tool = createBrowserTool({
+			cdpUrl: "http://cdp",
+			fetchDiscovery: discovery([]),
+			transportFactory: () => {
+				calls += 1;
+				const transport = new ScriptedTransport((message) => {
+					if (typeof message.method === "string" && message.method.startsWith("Target.")) {
+						return baseReply(message);
+					}
+					return evaluateReply({ url: "http://fixture/", title: "Fixture", text: "ok" });
+				});
+				transports.push(transport);
+				return transport;
+			},
+		});
+		const first = await tool.execute({ action: "snapshot" }, signal());
+		expect(first.isError).toBeUndefined();
+		expect(calls).toBe(1);
+		await tool.resetSession();
+		expect(transports[0]?.closed).toBe(true);
+		const second = await tool.execute({ action: "snapshot" }, signal());
+		expect(second.isError).toBeUndefined();
+		expect(calls).toBe(2);
+		expect(transports[1]?.closed).toBe(false);
+		await tool.dispose();
+		expect(transports[1]?.closed).toBe(true);
+	});
+});

@@ -33,7 +33,7 @@ async function main(): Promise<void> {
 	}
 	await initTheme();
 	const ui = new TUI(new ProcessTerminal());
-	const app = new App(ui, catalog, stores, stored, sessions);
+	const app = new App(ui, catalog, stores, stored, sessions, process.env.ANDRON_CDP_URL?.trim());
 	const overlay = ui.showOverlay(app, {
 		fullscreen: true,
 		anchor: "top-left",
