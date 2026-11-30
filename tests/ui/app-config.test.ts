@@ -112,6 +112,15 @@ describe("config load tool filtering", () => {
 		expect(config.participants[0]?.tools).toEqual(["read"]);
 	});
 
+	test("keeps read/edit/write/grep/glob while dropping unknown names", () => {
+		const config = configFromStored(
+			stored(["read", "grep", "glob", "edit", "write", "bash", "ghost"]),
+			CATALOG,
+			["read", "edit", "write", "grep", "glob"],
+		);
+		expect(config.participants[0]?.tools).toEqual(["read", "grep", "glob", "edit", "write"]);
+	});
+
 	test("omits the tools field when no configured name survives", () => {
 		const config = configFromStored(stored(["bash", "removed"]), CATALOG, ["read"]);
 		expect(config.participants[0]).not.toHaveProperty("tools");
@@ -177,10 +186,16 @@ describe("App setup wiring", () => {
 		for (let index = 0; index < 3; index += 1) app.handleInput("\t");
 		app.handleInput("\r");
 		const picker = plain(app.render(100));
+		expect(picker).toContain("of 5 enabled");
 		expect(picker).toContain("[ ] read");
-		expect(picker).toContain("read-only");
-		expect(picker).toContain("edit");
-		expect(picker).toContain("write");
-		expect(picker).toContain("mutating");
+		expect(picker).toContain("[ ] edit");
+		expect(picker).toContain("[ ] write");
+		expect(picker).toContain("[ ] grep");
+		expect(picker).toContain("[ ] glob");
+		expect(picker).toMatch(/read · read-only/u);
+		expect(picker).toMatch(/grep · read-only/u);
+		expect(picker).toMatch(/glob · read-only/u);
+		expect(picker).toMatch(/edit · mutating/u);
+		expect(picker).toMatch(/write · mutating/u);
 	});
 });

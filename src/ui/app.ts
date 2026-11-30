@@ -4,6 +4,7 @@ import { PiTurnRunner } from "../adapters/pi-turn-runner.ts";
 import { resolveTopicMentions } from "../adapters/topic-files.ts";
 import { createReadTool } from "../adapters/tools/read.ts";
 import { createEditTool, createWriteTool } from "../adapters/tools/edit.ts";
+import { createGlobTool, createGrepTool } from "../adapters/tools/search.ts";
 import type { ConfigStore, StoredConfig } from "../adapters/config-store.ts";
 import { buildToolCatalog, filterToolNames, type ToolCatalogEntry } from "../core/tools.ts";
 import { DiscussionEngine } from "../core/engine.ts";
@@ -123,7 +124,13 @@ export class App implements Component {
 			this.#artifactWarning = error ?? "";
 			this.#ui.requestRender();
 		});
-		const tools = [createReadTool(process.cwd()), createEditTool(process.cwd()), createWriteTool(process.cwd())];
+		const tools = [
+			createReadTool(process.cwd()),
+			createEditTool(process.cwd()),
+			createWriteTool(process.cwd()),
+			createGrepTool(process.cwd()),
+			createGlobTool(process.cwd()),
+		];
 		this.#toolCatalog = buildToolCatalog(tools);
 		this.#availableToolNames = this.#toolCatalog.map((entry) => entry.name);
 		this.#runner = new PiTurnRunner(catalog.registry, { tools });
