@@ -179,7 +179,8 @@ Participant failure handling: each turn retries once; a failed participant absta
 
 ```sh
 bun test        # core + adapter specs
-bun run check   # tests + typecheck
+bun run check:core # AST layering guard for src/core
+bun run check   # tests + typecheck + core purity
 ```
 
 UI golden renders live under `tests/ui/golden/`. Refresh them with `UPDATE_GOLDENS=1 bun test tests/ui/mouse-scroll.test.ts` only after the behavior assertions pass; a normal run fails on any mismatch and prints the diff.

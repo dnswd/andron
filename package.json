@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "test:e2e:cdp": "ANDRON_CDP_E2E=1 bun test tests/adapters/browser-cdp-e2e.test.ts",
-    "check": "bun test && tsc --noEmit"
+    "check:core": "bun scripts/check-core-purity.ts",
+    "check": "bun test && tsc --noEmit && bun run check:core"
   },
   "dependencies": {
     "@oh-my-pi/pi-ai": "19.1.1",
