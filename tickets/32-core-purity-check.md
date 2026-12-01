@@ -3,7 +3,8 @@
 - **Severity:** Low
 - **Priority:** P3
 - **Type:** Tooling
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `f606a76`, `de262ed`
 - **Area:** `scripts/check-core-purity.ts`, `package.json`, `docs/ARCHITECTURE.md`, `README.md`
 - **Source:** ticket 05 follow-up (purity guard test deleted in `48e4912`)
 - **Found:** 2026-11-30
@@ -26,3 +27,11 @@ The purity guard was a source-text scan inside `tests/core/core-purity.test.ts`,
 - A temporary violating fixture fails with `file:line`.
 - No source-text test is reintroduced.
 - The script path and package script are documented.
+
+## Resolution (2026-11-30)
+
+- Added the AST-based `check:core` script covering static/dynamic/template imports and `process`/`globalThis` usage.
+- Follow-up `de262ed` fixed property-name false positives and the template-literal bypass.
+- Accepted: computed runtime specifiers are flagged as unverifiable; only `.ts` files are scanned.
+
+Verification: verifier PASS; the check passes on the current tree and fails on a violating fixture; `bun test` and `bun run typecheck` clean.

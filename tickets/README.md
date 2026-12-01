@@ -11,8 +11,8 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 ## Counts (2026-11-30)
 
 - **Total:** 32
-- **Resolved:** 28 — `01`–`28`
-- **Open:** 4 — `29`, `30`, `31`, `32`
+- **Resolved:** 32 — `01`–`32`
+- **Open:** 0
 - **Open — clarified:** 0
 
 ## Resolved commit index
@@ -53,6 +53,13 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 | `bb8fe15` | 28; completes 18 |
 | `bad362f` | 04 |
 | `d13eb85` | 05; final ticket |
+| `e3faf95` | 29 |
+| `04098e1` | 29 (hardening) |
+| `013bad2` | 30 |
+| `0269d32` | 30 (fixes) |
+| `bae5bd9` | 31 |
+| `f606a76` | 32 |
+| `de262ed` | 32 (scanner fixes) |
 | `ac53ffa` | Ticket documentation (initial backlog commit) |
 | `2e10998` | Ticket testing policy and re-triage |
 | `7809f3a` | Ticket 27 cross-reference correction |
@@ -72,5 +79,5 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 - **UI policy:** `13` is resolved; remaining UI work follows the golden-file policy.
 - **Ordering:** `14` and `16` resolved; writer usage and reporting sequence landed.
 - **Tool runtime:** epic `18` is fully resolved (milestones 1–5 plus writer tools `28`).
-- **Follow-up hardening:** browser e2e (`29`), writer attempts (`30`), approval attribution (`31`), core-purity check (`32`).
-- **Status:** the original backlog (`01`–`28`) is fully delivered; tickets `29`–`32` are open hardening follow-ups.
+- **Follow-up hardening:** resolved (`29` browser e2e, `30` writer attempts, `31` approval attribution, `32` core-purity check).
+- **Status:** the full backlog (`01`–`32`) is delivered; no open tickets remain.

@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P2
 - **Type:** Feature / data integrity
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `013bad2`, `0269d32`
 - **Area:** `src/core/types.ts`, `src/core/engine.ts`, `src/adapters/session-store.ts`, `src/core/export.ts`, `src/ui/discussion/agent-log.ts`
 - **Source:** ticket 28 caveat (no-op/failed revisions create no history entry, so tool calls are not logged)
 - **Found:** 2026-11-30
@@ -44,3 +45,11 @@
 
 - Ticket 16 (reporting sequence) and ticket 28 (writer tools) define the turns being journaled.
 - Changing `PersistedSessionState` requires `session-store` sanitize/validation and tests in the same change.
+
+## Resolution (2026-11-30)
+
+- Added the `writerAttempts` journal with ok/no-change/error statuses, failed-turn tool calls, and attempt-driven UI/export rendering.
+- Follow-up `0269d32` fixed the failed-report label (no fake v1), added dedupe/thrown/aborted/cache coverage, and made the sanitizer semantic.
+- Accepted: aborted turns are unjournaled; the journal caps at 200 attempts; legacy note/report round reconstruction is approximate.
+
+Verification: verifier PASS; `bun test` and `bun run typecheck` clean; session-store at 100.00% lines and functions; no `any`/new `as`.

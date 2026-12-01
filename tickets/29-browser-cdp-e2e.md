@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P2
 - **Type:** Testing / tooling
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `e3faf95`, `04098e1`
 - **Area:** `tests/adapters/browser-cdp-e2e.test.ts`, `package.json`, `README.md`
 - **Source:** ticket 25 follow-up (no real-browser smoke test)
 - **Found:** 2026-11-30
@@ -34,3 +35,11 @@ Ticket 25 delivered the attach-only CDP browser tool with unit tests only; no te
 - Local launch success path against the discovered binary.
 - Missing-binary skip with diagnostic.
 - Cleanup assertions for process and temp directory.
+
+## Resolution (2026-11-30)
+
+- Added an opt-in real-Chromium suite (`ANDRON_CDP_E2E=1`) that skips by default and covers local launch, external `ANDRON_CDP_URL`, and missing-binary modes.
+- Hardened launch/flags, reset-target churn, dispose, input events, early-exit diagnostics, and the root sandbox flag; cleanup leaves no orphans.
+- Accepted: POSIX-only (win32 skips); an external browser is left running and never killed.
+
+Verification: verifier PASS; `bun test` and `bun run typecheck` clean; no `any`/new `as` in production changes.

@@ -3,7 +3,8 @@
 - **Severity:** Medium
 - **Priority:** P2
 - **Type:** Security / UX
-- **Status:** Open
+- **Status:** Resolved — 2026-11-30
+- **Resolution commits:** `bae5bd9`
 - **Area:** `src/core/tools.ts`, `src/core/turn-runner.ts`, `src/core/engine.ts`, `src/adapters/pi-turn-runner.ts`, `src/adapters/tools/shell.ts`, `src/ui/discussion/approval.ts`
 - **Source:** ticket 23 caveat (approval shared across participants; no speaker attribution)
 - **Found:** 2026-11-30
@@ -35,3 +36,11 @@
 ## Rejected approaches
 
 Model-supplied requester identity, globals/AsyncLocalStorage, and per-turn cloned tool wrappers.
+
+## Resolution (2026-11-30)
+
+- Actor context now flows through tool execution; the shell approval request carries the requester and fails closed when context is missing.
+- Session approval cache is keyed by role/id/cwd/command, and the modal shows requester attribution.
+- Accepted: the execution context is optional for source compatibility; custom runners without names fall back to defaults.
+
+Verification: verifier PASS; `bun test` and `bun run typecheck` clean; shell/pi/approval at 100.00% and engine changed lines covered; no `any`/new `as`.
