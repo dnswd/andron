@@ -10,9 +10,9 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 
 ## Counts (2026-11-30)
 
-- **Total:** 28
-- **Resolved:** 28 — all tickets
-- **Open:** 0
+- **Total:** 32
+- **Resolved:** 28 — `01`–`28`
+- **Open:** 4 — `29`, `30`, `31`, `32`
 - **Open — clarified:** 0
 
 ## Resolved commit index
@@ -72,4 +72,5 @@ Backlog of findings, enhancements, and follow-ups for andron. Each ticket keeps 
 - **UI policy:** `13` is resolved; remaining UI work follows the golden-file policy.
 - **Ordering:** `14` and `16` resolved; writer usage and reporting sequence landed.
 - **Tool runtime:** epic `18` is fully resolved (milestones 1–5 plus writer tools `28`).
-- **Status:** the backlog is fully delivered — all 28 tickets are resolved; `04` and `05` were the last cleanups.
+- **Follow-up hardening:** browser e2e (`29`), writer attempts (`30`), approval attribution (`31`), core-purity check (`32`).
+- **Status:** the original backlog (`01`–`28`) is fully delivered; tickets `29`–`32` are open hardening follow-ups.
