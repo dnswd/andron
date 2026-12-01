@@ -12,6 +12,7 @@
     "dev": "bun src/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
+    "test:e2e:cdp": "ANDRON_CDP_E2E=1 bun test tests/adapters/browser-cdp-e2e.test.ts",
     "check": "bun test && tsc --noEmit"
   },
   "dependencies": {

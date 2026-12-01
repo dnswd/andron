@@ -184,6 +184,8 @@ bun run check   # tests + typecheck
 
 UI golden renders live under `tests/ui/golden/`. Refresh them with `UPDATE_GOLDENS=1 bun test tests/ui/mouse-scroll.test.ts` only after the behavior assertions pass; a normal run fails on any mismatch and prints the diff.
 
+Real-browser CDP end-to-end tests are opt-in and skipped by plain `bun test`. Run `bun run test:e2e:cdp` (sets `ANDRON_CDP_E2E=1`) to drive the `browser` tool against a real headless Chromium using an offline `data:` fixture. Set `ANDRON_CDP_URL` to use an already-running browser instead of discovering `chromium`, `chromium-browser`, `google-chrome-stable`, or `google-chrome`; an external browser is never killed. The test launches a local browser on an ephemeral port with a temporary profile, then always kills its process group and removes the profile. POSIX only; no network access.
+
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for layering rules, seams, and the change recipes.
 
 ## Code map
