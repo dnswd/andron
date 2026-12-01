@@ -54,30 +54,88 @@ const FIXTURE_HTML = `<!doctype html>
 document.getElementById("go").onclick = () => {
   document.getElementById("out").textContent = "CLICKED";
 };
+document.getElementById("name").addEventListener("input", () => {
+  document.getElementById("out").textContent = "INPUT:" + document.getElementById("name").value;
+});
 </script>
 </body>
 </html>`;
 
 const FIXTURE_URL = `data:text/html;charset=utf-8,${encodeURIComponent(FIXTURE_HTML)}`;
 
+interface PageTarget {
+	id: string;
+	url: string;
+	title: string;
+}
+
+type PortWait =
+	| { status: "ready"; port: number }
+	| { status: "exited"; exitCode: number | null; signalCode: string | number | null }
+	| { status: "timeout" };
+
+function parsePageTarget(value: unknown): PageTarget | undefined {
+	if (typeof value !== "object" || value === null) return undefined;
+	if (!("id" in value) || !("type" in value)) return undefined;
+	if (value.type !== "page" || typeof value.id !== "string") return undefined;
+	const url = "url" in value && typeof value.url === "string" ? value.url : "";
+	const title = "title" in value && typeof value.title === "string" ? value.title : "";
+	return { id: value.id, url, title };
+}
+
+async function listPageTargets(cdpUrl: string): Promise<PageTarget[]> {
+	const base = cdpUrl.replace(/\/+$/, "");
+	const response = await fetch(`${base}/json/list`);
+	if (!response.ok) throw new Error(`CDP /json/list failed: HTTP ${response.status}`);
+	const payload: unknown = await response.json();
+	if (!Array.isArray(payload)) throw new Error("CDP /json/list returned a non-array payload");
+	const entries: unknown[] = payload;
+	const targets: PageTarget[] = [];
+	for (const entry of entries) {
+		const target = parsePageTarget(entry);
+		if (target) targets.push(target);
+	}
+	return targets;
+}
+
+// Integration exception: target teardown is browser-process state; poll the real
+// CDP endpoint until the old target disappears and a new page target appears.
+async function waitForTargetChurn(
+	cdpUrl: string,
+	beforeIds: ReadonlySet<string>,
+	staleId: string,
+): Promise<Set<string>> {
+	const deadline = Date.now() + 3_000;
+	let afterIds = new Set<string>();
+	while (Date.now() < deadline) {
+		afterIds = new Set((await listPageTargets(cdpUrl)).map((target) => target.id));
+		const hasNew = [...afterIds].some((id) => !beforeIds.has(id));
+		if (!afterIds.has(staleId) && hasNew) return afterIds;
+		await Bun.sleep(50);
+	}
+	return afterIds;
+}
+
 // Integration exception: Chromium startup/exit is external process I/O, so this
 // cannot be driven by Bun's fake timers; bounded real-clock polling is intentional.
-async function waitForPort(child: Bun.Subprocess, dir: string): Promise<number | null> {
+async function waitForPort(child: Bun.Subprocess, dir: string): Promise<PortWait> {
 	const portFile = join(dir, "profile", "DevToolsActivePort");
 	const deadline = Date.now() + 15_000;
 	while (Date.now() < deadline) {
-		if (child.exitCode !== null) return null;
+		if (child.exitCode !== null || child.signalCode !== null) {
+			return { status: "exited", exitCode: child.exitCode, signalCode: child.signalCode };
+		}
 		try {
 			const text = await readFile(portFile, "utf8");
 			const firstLine = text.split("\n")[0]?.trim() ?? "";
 			const port = Number(firstLine);
-			if (Number.isSafeInteger(port) && port > 0) return port;
+			if (Number.isSafeInteger(port) && port > 0) return { status: "ready", port };
 		} catch {
 			// Not written yet.
 		}
 		await Bun.sleep(100);
 	}
-	return null;
+	return { status: "timeout" };
 }
 
 async function stopBrowser(child: Bun.Subprocess, dir: string, stderrDone: Promise<void>): Promise<boolean> {
@@ -120,20 +178,29 @@ async function stopBrowser(child: Bun.Subprocess, dir: string, stderrDone: Promi
 async function launchLocalBrowser(binary: string): Promise<string> {
 	const dir = await mkdtemp(join(tmpdir(), "andron-cdp-e2e-"));
 	const stderr: string[] = [];
-	const child = Bun.spawn(
-		[
-			binary,
-			"--headless=new",
-			"--remote-debugging-port=0",
-			`--user-data-dir=${join(dir, "profile")}`,
-			"--disable-gpu",
-			"--no-first-run",
-			"--no-default-browser-check",
-			"--disable-extensions",
-			"about:blank",
-		],
-		{ detached: true, stdin: "ignore", stdout: "ignore", stderr: "pipe" },
-	);
+	const flags = [
+		"--headless=new",
+		"--remote-debugging-port=0",
+		`--user-data-dir=${join(dir, "profile")}`,
+		"--disable-gpu",
+		"--disable-background-networking",
+		"--disable-sync",
+		"--disable-component-update",
+		"--disable-default-apps",
+		"--no-pings",
+		"--metrics-recording-only",
+		"--disable-breakpad",
+		"--no-first-run",
+		"--no-default-browser-check",
+		"--disable-extensions",
+	];
+	if (process.getuid?.() === 0) flags.push("--no-sandbox");
+	const child = Bun.spawn([binary, ...flags, "about:blank"], {
+		detached: true,
+		stdin: "ignore",
+		stdout: "ignore",
+		stderr: "pipe",
+	});
 	const stderrDone = (async () => {
 		const stream = child.stderr;
 		if (!stream) return;
@@ -148,14 +215,19 @@ async function launchLocalBrowser(binary: string): Promise<string> {
 			reader.releaseLock();
 		}
 	})().catch(() => undefined);
-	const port = await waitForPort(child, dir);
-	if (port === null) {
+	const wait = await waitForPort(child, dir);
+	if (wait.status !== "ready") {
 		const log = stderr.join("").trim();
 		await stopBrowser(child, dir, stderrDone);
-		throw new Error(`local Chromium launch failed: no DevToolsActivePort within 15s\n${log.slice(-4_000)}`);
+		if (wait.status === "exited") {
+			const detail =
+				wait.exitCode !== null ? `exit code ${wait.exitCode}` : `signal ${String(wait.signalCode)}`;
+			throw new Error(`local Chromium exited before exposing DevToolsActivePort (${detail})\n${log.slice(-4_000)}`);
+		}
+		throw new Error(`local Chromium launch timed out after 15s without DevToolsActivePort\n${log.slice(-4_000)}`);
 	}
 	local = { process: child, dir, stderr, stderrDone };
-	return `http://127.0.0.1:${port}`;
+	return `http://127.0.0.1:${wait.port}`;
 }
 
 async function resolveEndpoint(): Promise<string> {
@@ -210,20 +282,44 @@ describe.skipIf(!ENABLED)("browser CDP end-to-end", () => {
 				);
 				expect(value.isError).toBeUndefined();
 				expect(value.content).toContain("Ada");
+				const outAfterType = await tool.execute(
+					{ action: "eval", expression: "document.getElementById('out').textContent" },
+					signal,
+				);
+				expect(outAfterType.isError).toBeUndefined();
+				expect(outAfterType.content).toContain("INPUT:Ada");
 
 				const snapshot = await tool.execute({ action: "snapshot" }, signal);
 				expect(snapshot.isError).toBeUndefined();
-				expect(snapshot.content).toContain("CLICKED");
+				expect(snapshot.content).toContain("INPUT:Ada");
 
+				const pagesBefore = await listPageTargets(cdpUrl);
+				const beforeIds = new Set(pagesBefore.map((target) => target.id));
+				const staleTargets = pagesBefore.filter(
+					(target) =>
+						target.title === "CDP E2E Fixture" || target.url.includes("CDP%20E2E%20FIXTURE%20TEXT"),
+				);
+				expect(staleTargets).toHaveLength(1);
+				const staleTarget = staleTargets[0];
+				if (!staleTarget) throw new Error("fixture target missing from CDP /json/list");
 				await tool.resetSession();
 				const reattached = await tool.execute({ action: "snapshot" }, signal);
 				expect(reattached.isError).toBeUndefined();
 				expect(reattached.content).toContain(UNTRUSTED_CONTENT_START);
 				expect(reattached.content).toContain(UNTRUSTED_CONTENT_END);
+
+				const afterIds = await waitForTargetChurn(cdpUrl, beforeIds, staleTarget.id);
+				expect(afterIds.has(staleTarget.id)).toBe(false);
+				expect([...afterIds].some((id) => !beforeIds.has(id))).toBe(true);
+
+				await tool.dispose();
+				const disposed = await tool.execute({ action: "snapshot" }, new AbortController().signal);
+				expect(disposed.isError).toBe(true);
+				expect(disposed.content).toContain("browser tool is disposed");
 			} finally {
 				await tool.dispose();
 			}
 		},
-		60_000,
+		90_000,
 	);
 });
