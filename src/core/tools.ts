@@ -1,5 +1,19 @@
 export type ToolRisk = "read-only" | "mutating" | "host" | "network";
 
+export type ToolActorRole = "participant" | "writer";
+
+/** Host-supplied identity for the agent requesting a tool call. */
+export interface ToolActor {
+	id: string;
+	name: string;
+	role: ToolActorRole;
+}
+
+/** Optional execution context forwarded by the runner; model input cannot set it. */
+export interface ToolExecutionContext {
+	actor: ToolActor;
+}
+
 export interface ToolSpec {
 	name: string;
 	description: string;
@@ -11,7 +25,7 @@ export interface ToolSpec {
 	timeoutMs?: number;
 	/** Clear per-session state (approval caches, tabs, etc.) before a new or resumed session. */
 	resetSession?(): void | Promise<void>;
-	execute(input: unknown, signal: AbortSignal): Promise<ToolExecutionResult>;
+	execute(input: unknown, signal: AbortSignal, context?: ToolExecutionContext): Promise<ToolExecutionResult>;
 }
 
 export interface FileMutation {

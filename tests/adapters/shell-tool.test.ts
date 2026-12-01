@@ -9,7 +9,14 @@ import {
 	type ShellApprovalRequest,
 	type ShellToolOptions,
 } from "../../src/adapters/tools/shell.ts";
-import type { ToolExecutionResult, ToolSpec } from "../../src/core/tools.ts";
+import type { ToolActor, ToolExecutionContext, ToolExecutionResult, ToolSpec } from "../../src/core/tools.ts";
+
+const ADA: ToolActor = { id: "ada", name: "Ada", role: "participant" };
+const BOB: ToolActor = { id: "bob", name: "Bob", role: "participant" };
+const WRITER: ToolActor = { id: "ada", name: "Ada Writer", role: "writer" };
+const ADA_CONTEXT: ToolExecutionContext = { actor: ADA };
+const BOB_CONTEXT: ToolExecutionContext = { actor: BOB };
+const WRITER_CONTEXT: ToolExecutionContext = { actor: WRITER };
 
 const roots: string[] = [];
 const originalEnv = process.env.ANDRON_SHELL_TEST;
@@ -34,8 +41,9 @@ async function run(
 	spec: ToolSpec,
 	value: unknown,
 	signal: AbortSignal = new AbortController().signal,
+	context: ToolExecutionContext = ADA_CONTEXT,
 ): Promise<ToolExecutionResult> {
-	return spec.execute(value, signal);
+	return spec.execute(value, signal, context);
 }
 
 function stdoutOf(content: string): string {
@@ -203,7 +211,7 @@ describe("shell tool", () => {
 		expect(requests[1]?.timeoutMs).toBe(300_000);
 	});
 
-	test("asks for approval once, session, or deny and caches command plus cwd", async () => {
+	test("asks for approval once, session, or deny and caches per requester", async () => {
 		const root = await workspace();
 		const requests: ShellApprovalRequest[] = [];
 		const decisions: ShellApprovalDecision[] = ["once", "once"];
@@ -216,7 +224,12 @@ describe("shell tool", () => {
 		expect(stdoutOf((await run(onceSpec, { command: "printf one" })).content)).toBe("one");
 		expect(stdoutOf((await run(onceSpec, { command: "printf two" })).content)).toBe("two");
 		expect(requests).toHaveLength(2);
-		expect(requests[0]).toEqual({ command: "printf one", cwd: ".", timeoutMs: 30_000 });
+		expect(requests[0]).toEqual({
+			command: "printf one",
+			cwd: ".",
+			timeoutMs: 30_000,
+			requester: ADA,
+		});
 
 		const sessionRequests: ShellApprovalRequest[] = [];
 		const sessionSpec = tool(root, {
@@ -230,18 +243,32 @@ describe("shell tool", () => {
 		await run(sessionSpec, { command: "printf cached" });
 		await run(sessionSpec, { command: "printf other" });
 		await run(sessionSpec, { command: "printf cached", cwd: "sub" });
-		expect(sessionRequests.map((request) => `${request.cwd}:${request.command}`)).toEqual([
-			".:printf cached",
-			".:printf other",
-			"sub:printf cached",
+		expect(sessionRequests.map((request) => `${request.requester.id}:${request.cwd}:${request.command}`)).toEqual([
+			"ada:.:printf cached",
+			"ada:.:printf other",
+			"ada:sub:printf cached",
+		]);
+		await run(sessionSpec, { command: "printf cached" }, undefined, {
+			actor: { ...ADA, name: "Ada Renamed" },
+		});
+		await run(sessionSpec, { command: "printf cached" }, undefined, BOB_CONTEXT);
+		await run(sessionSpec, { command: "printf cached" }, undefined, WRITER_CONTEXT);
+		expect(sessionRequests.map((request) => `${request.requester.role}:${request.requester.id}:${request.cwd}:${request.command}`)).toEqual([
+			"participant:ada:.:printf cached",
+			"participant:ada:.:printf other",
+			"participant:ada:sub:printf cached",
+			"participant:bob:.:printf cached",
+			"writer:ada:.:printf cached",
 		]);
 		sessionSpec.resetSession?.();
 		await run(sessionSpec, { command: "printf cached" });
-		expect(sessionRequests.map((request) => `${request.cwd}:${request.command}`)).toEqual([
-			".:printf cached",
-			".:printf other",
-			"sub:printf cached",
-			".:printf cached",
+		expect(sessionRequests.map((request) => `${request.requester.id}:${request.cwd}:${request.command}`)).toEqual([
+			"ada:.:printf cached",
+			"ada:.:printf other",
+			"ada:sub:printf cached",
+			"bob:.:printf cached",
+			"ada:.:printf cached",
+			"ada:.:printf cached",
 		]);
 
 		const deniedSpec = tool(root, {
@@ -251,6 +278,32 @@ describe("shell tool", () => {
 		expect(denied.isError).toBe(true);
 		expect(denied.content).toContain("denied");
 		expect(await fileExists(join(root, "denied.txt"))).toBe(false);
+	});
+
+	test("fails closed when approval is configured without actor context", async () => {
+		const root = await workspace();
+		let approvals = 0;
+		const spec = tool(root, {
+			approve: async () => {
+				approvals++;
+				return "once";
+			},
+		});
+		const result = await spec.execute({ command: "printf x > unattributed.txt" }, new AbortController().signal);
+
+		expect(result.isError).toBe(true);
+		expect(result.content).toContain("requires a requesting agent");
+		expect(approvals).toBe(0);
+		expect(await fileExists(join(root, "unattributed.txt"))).toBe(false);
+	});
+
+	test("allows direct execution without an approval hook and context", async () => {
+		const root = await workspace();
+		const spec = tool(root);
+		const result = await spec.execute({ command: "printf direct" }, new AbortController().signal);
+
+		expect(result.isError).toBeUndefined();
+		expect(stdoutOf(result.content)).toBe("direct");
 	});
 
 	test("resolves a pending approval as deny on abort and never spawns", async () => {

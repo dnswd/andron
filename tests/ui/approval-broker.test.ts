@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import type { ShellApprovalRequest } from "../../src/adapters/tools/shell.ts";
 import { ApprovalBroker } from "../../src/ui/discussion/approval.ts";
 
-const REQUEST = { command: "bun test", cwd: "sub", timeoutMs: 30_000 };
+const REQUEST: ShellApprovalRequest = {
+	command: "bun test",
+	cwd: "sub",
+	timeoutMs: 30_000,
+	requester: { id: "ada", name: "Ada", role: "participant" },
+};
 
 describe("ApprovalBroker", () => {
 	test("publishes one pending request and resolves the caller's decision", async () => {
@@ -16,8 +22,12 @@ describe("ApprovalBroker", () => {
 		expect(broker.pending()).toEqual(REQUEST);
 		expect(changes).toBe(1);
 		const snapshot = broker.pending();
-		if (snapshot) snapshot.command = "mutated";
+		if (snapshot) {
+			snapshot.command = "mutated";
+			snapshot.requester.name = "Mutated";
+		}
 		expect(broker.pending()?.command).toBe("bun test");
+		expect(broker.pending()?.requester.name).toBe("Ada");
 		broker.resolve("once");
 		expect(await pending).toBe("once");
 		expect(broker.pending()).toBeNull();

@@ -9,6 +9,10 @@ interface PendingApproval {
 	resolve: (decision: ShellApprovalDecision) => void;
 }
 
+function cloneRequest(request: ShellApprovalRequest): ShellApprovalRequest {
+	return { ...request, requester: { ...request.requester } };
+}
+
 /**
  * One-at-a-time UI broker for host-command approvals. The shell tool awaits a
  * decision; abort resolves "deny" so an interrupted turn can never spawn.
@@ -21,7 +25,7 @@ export class ApprovalBroker {
 		if (this.#pending || signal.aborted) return Promise.resolve("deny");
 		const outcome = Promise.withResolvers<ShellApprovalDecision>();
 		const pending: PendingApproval = {
-			request: { ...request },
+			request: cloneRequest(request),
 			signal,
 			onAbort: () => this.resolve("deny"),
 			resolve: outcome.resolve,
@@ -33,7 +37,7 @@ export class ApprovalBroker {
 	}
 
 	pending(): ShellApprovalRequest | null {
-		return this.#pending ? { ...this.#pending.request } : null;
+		return this.#pending ? cloneRequest(this.#pending.request) : null;
 	}
 
 	resolve(decision: ShellApprovalDecision): void {

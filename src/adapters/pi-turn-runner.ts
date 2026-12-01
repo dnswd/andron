@@ -16,7 +16,7 @@ import {
 import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent";
 import { clampThinkingLevel, findModel } from "./catalog.ts";
 import type { TurnRequest, TurnResult, TurnRunner } from "../core/turn-runner.ts";
-import type { FileMutation, ToolCallRecord, ToolSpec } from "../core/tools.ts";
+import type { FileMutation, ToolActor, ToolCallRecord, ToolSpec } from "../core/tools.ts";
 import type { ModelUsage, ThinkingLevel } from "../core/types.ts";
 
 const REASONING_EFFORT: Record<Exclude<ThinkingLevel, "off">, Effort> = {
@@ -157,6 +157,15 @@ export class PiTurnRunner implements TurnRunner {
 			return { status: "error", error: `Model ${request.provider}/${request.modelId} is unavailable` };
 		}
 		const tools = request.tools ?? [];
+		const actor: ToolActor = {
+			id: request.participantId,
+			name: request.participantName ?? request.participantId,
+			role:
+				request.actorRole ??
+				(request.kind === "notes" || request.kind === "report" || request.kind === "revision"
+					? "writer"
+					: "participant"),
+		};
 		const piTools: PiTool[] | undefined =
 			tools.length > 0
 				? tools.map((tool) => ({
@@ -260,7 +269,7 @@ export class PiTurnRunner implements TurnRunner {
 							timeoutRace.reject(new Error("tool timeout"));
 						}, toolTimeoutMs);
 						try {
-							const execution = spec.execute(call.arguments, toolController.signal);
+							const execution = spec.execute(call.arguments, toolController.signal, { actor });
 							execution.catch(() => undefined);
 							const result = await Promise.race([execution, timeoutRace.promise, abortRace.promise]);
 							content = result.content;

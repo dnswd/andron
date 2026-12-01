@@ -5,9 +5,9 @@ import { initThemeSync, type TUI } from "@oh-my-pi/pi-tui";
 import { DiscussionEngine } from "../../src/core/engine.ts";
 import type { TurnRunner } from "../../src/core/turn-runner.ts";
 import { DEFAULT_SETTINGS, type SessionConfig } from "../../src/core/types.ts";
+import type { ShellApprovalRequest } from "../../src/adapters/tools/shell.ts";
 import { ApprovalBroker } from "../../src/ui/discussion/approval.ts";
 import { DiscussionScreen } from "../../src/ui/discussion/screen.ts";
-
 /**
  * Golden render for the host-command approval modal lives under
  * `tests/ui/golden/approval/`.
@@ -103,10 +103,11 @@ function makeFixture(): Fixture {
 	return fixture;
 }
 
-const APPROVAL = {
+const APPROVAL: ShellApprovalRequest = {
 	command: "bun test tests/core/engine.test.ts",
 	cwd: "src",
 	timeoutMs: 30_000,
+	requester: { id: "ada", name: "Ada", role: "participant" },
 };
 
 async function requestApproval(fixture: Fixture) {
@@ -130,6 +131,8 @@ describe("approval overlay", () => {
 		const text = plain(rendered);
 
 		expect(text).toContain("SHELL APPROVAL");
+		expect(text).toContain("requester");
+		expect(text).toContain("Ada · participant");
 		expect(text).toContain("bun test tests/core/engine.test.ts");
 		expect(text).toContain("src");
 		expect(text).toContain("30000ms");
@@ -142,6 +145,20 @@ describe("approval overlay", () => {
 		expect(await pending).toBe("once");
 		expect(fixture.broker.pending()).toBeNull();
 		expect(plain(fixture.screen.render(WIDTH))).not.toContain("SHELL APPROVAL");
+	});
+
+	test("shows writer requester attribution", async () => {
+		const fixture = makeFixture();
+		const controller = new AbortController();
+		const pending = fixture.broker.request(
+			{ ...APPROVAL, requester: { id: "mom", name: "Minutes", role: "writer" } },
+			controller.signal,
+		);
+		const text = plain(fixture.screen.render(WIDTH));
+
+		expect(text).toContain("Minutes · writer");
+		fixture.broker.resolve("deny");
+		expect(await pending).toBe("deny");
 	});
 
 	test("allows for the session and denies with d or escape", async () => {
@@ -176,7 +193,7 @@ describe("approval overlay", () => {
 		const fixture = makeFixture();
 		const controller = new AbortController();
 		const pending = fixture.broker.request(
-			{ command: "echo \x1b[31mred\x07\r\t", cwd: "src", timeoutMs: 30_000 },
+			{ command: "echo \x1b[31mred\x07\r\t", cwd: "src", timeoutMs: 30_000, requester: APPROVAL.requester },
 			controller.signal,
 		);
 		const text = plain(fixture.screen.render(WIDTH));

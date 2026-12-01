@@ -880,6 +880,8 @@ export class DiscussionScreen implements Component {
 		const lines = [
 			theme.fg("warning", "Host command: runs on your machine, inherits your environment, and is not sandboxed."),
 			"",
+			`${theme.fg("muted", "requester")}  ${theme.fg("text", displaySafe(request.requester.name))} ${theme.fg("dim", `· ${request.requester.role}`)}`,
+			"",
 			theme.fg("muted", "command"),
 			...request.command.split("\n").map((line) => `  ${theme.fg("text", displaySafe(line))}`),
 			"",

@@ -1001,6 +1001,11 @@ export class DiscussionEngine {
 		try {
 			const result = await this.#turnRunner.run({
 				participantId: spec.participantId,
+				participantName: spec.model.name,
+				actorRole:
+					spec.kind === "notes" || spec.kind === "report" || spec.kind === "revision"
+						? "writer"
+						: "participant",
 				kind: spec.kind,
 				provider: spec.model.provider,
 				modelId: spec.model.modelId,

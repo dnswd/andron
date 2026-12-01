@@ -3,7 +3,7 @@ import type { Stats } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { isRecord } from "../../core/guards.ts";
-import type { ToolExecutionResult, ToolSpec } from "../../core/tools.ts";
+import type { ToolActor, ToolExecutionResult, ToolSpec } from "../../core/tools.ts";
 
 export const DEFAULT_SHELL_TIMEOUT_MS = 30_000;
 export const MIN_SHELL_TIMEOUT_MS = 100;
@@ -20,6 +20,8 @@ export interface ShellApprovalRequest {
 	/** Workspace-relative real cwd; "." means the session root. */
 	cwd: string;
 	timeoutMs: number;
+	/** Host-supplied requesting agent; never derived from model input. */
+	requester: ToolActor;
 }
 
 export type ShellApprovalHandler = (
@@ -268,18 +270,27 @@ export function createShellTool(cwd: string, options: ShellToolOptions = {}): To
 		resetSession(): void {
 			approvedCommands.clear();
 		},
-		async execute(value, signal) {
+		async execute(value, signal, context) {
 			const parsed = parseInput(value);
 			if (typeof parsed === "string") return errorResult(parsed);
 			if (signal.aborted) return errorResult("Shell command aborted");
+			if (options.approve && !context?.actor) {
+				return errorResult("Shell approval requires a requesting agent");
+			}
+			const requester: ToolActor = context?.actor ?? {
+				id: "direct",
+				name: "Direct caller",
+				role: "participant",
+			};
 			const resolved = await resolveCwd(cwd, parsed.cwd);
 			if (typeof resolved === "string") return errorResult(resolved);
 			const request: ShellApprovalRequest = {
 				command: parsed.command,
 				cwd: resolved.display,
 				timeoutMs: parsed.timeoutMs,
+				requester: { ...requester },
 			};
-			const approvalKey = `${resolved.display}\0${parsed.command}`;
+			const approvalKey = `${requester.role}\0${requester.id}\0${resolved.display}\0${parsed.command}`;
 			if (!approvedCommands.has(approvalKey)) {
 				const approval = await awaitApproval(options.approve, request, signal);
 				if ("error" in approval) return errorResult(approval.error);

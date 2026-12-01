@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from "bun:test";
 import { Effort, type AssistantMessage, type AssistantMessageEvent, type Context, type Model, type ToolCall, type Usage } from "@oh-my-pi/pi-ai";
 import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent";
 import { PiTurnRunner, type StreamFunction } from "../../src/adapters/pi-turn-runner.ts";
-import type { ToolSpec } from "../../src/core/tools.ts";
+import type { ToolExecutionContext, ToolSpec } from "../../src/core/tools.ts";
 import type { TurnRequest } from "../../src/core/turn-runner.ts";
 
 const usage: Usage = {
@@ -455,6 +455,53 @@ describe("PiTurnRunner", () => {
 		expect(contexts[1]?.messages.map((message) => message.role)).toEqual(["user", "assistant", "toolResult"]);
 		const toolResult = contexts[1]?.messages[2];
 		expect(toolResult).toMatchObject({ role: "toolResult", toolCallId: "call-1", isError: false });
+	});
+
+	test("passes participant and writer actor context to tool execution", async () => {
+		const seen: ToolExecutionContext[] = [];
+		const tool = toolSpec("lookup", async (_input, _signal, context) => {
+			if (context) seen.push(context);
+			return { content: "OK" };
+		});
+		const runOnce = async (overrides: Partial<TurnRequest>) => {
+			const call = toolCall(`call-${seen.length}`, "lookup", {});
+			let requests = 0;
+			const stream: StreamFunction = () => {
+				requests++;
+				if (requests === 1) {
+					return streamOf([
+						{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() },
+						toolDone([call]),
+					]);
+				}
+				return streamOf([textDone("DONE")]);
+			};
+			const runner = new PiTurnRunner(registry({ model }), { stream, retryDelayMs: 0, tools: [tool] });
+			const result = await runner.run(request({ tools: [tool], ...overrides }));
+			if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		};
+
+		await runOnce({
+			participantId: "ada",
+			participantName: "Ada",
+			actorRole: "participant",
+		});
+		await runOnce({
+			participantId: "mom",
+			participantName: "Minutes",
+			actorRole: "writer",
+			kind: "notes",
+		});
+		await runOnce({
+			participantId: "mom",
+			kind: "revision",
+		});
+
+		expect(seen).toEqual([
+			{ actor: { id: "ada", name: "Ada", role: "participant" } },
+			{ actor: { id: "mom", name: "Minutes", role: "writer" } },
+			{ actor: { id: "mom", name: "mom", role: "writer" } },
+		]);
 	});
 
 	test("feeds tool errors back to the model", async () => {

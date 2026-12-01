@@ -773,7 +773,14 @@ describe("DiscussionEngine", () => {
 		expect(writerRequests.map((request) => request.kind)).toEqual(["notes", "report", "revision"]);
 		for (const request of writerRequests) {
 			expect(request.tools?.map((tool) => tool.name)).toEqual(["read"]);
+			expect(request.participantName).toBe("Minutes");
+			expect(request.actorRole).toBe("writer");
 		}
+		const discussionRequests = runner.requests.filter((request) => request.kind === "discussion");
+		expect(discussionRequests.map((request) => `${request.participantName}:${request.actorRole}`)).toEqual([
+			"Ada:participant",
+			"Bob:participant",
+		]);
 		expect(engine.writerAttempts).toHaveLength(3);
 		expect(engine.writerAttempts[0]).toMatchObject({
 			task: "notes",

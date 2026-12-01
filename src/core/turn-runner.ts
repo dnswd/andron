@@ -1,8 +1,12 @@
-import type { ToolCallRecord, ToolSpec } from "./tools.ts";
+import type { ToolActorRole, ToolCallRecord, ToolSpec } from "./tools.ts";
 import type { ModelUsage, ThinkingLevel, TurnKind } from "./types.ts";
 
 export interface TurnRequest {
 	participantId: string;
+	/** Display identity for tool/approval attribution; falls back to participantId. */
+	participantName?: string;
+	/** Defaults to "participant"; writer turns set "writer". */
+	actorRole?: ToolActorRole;
 	kind: TurnKind;
 	provider: string;
 	modelId: string;
