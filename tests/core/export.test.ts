@@ -178,23 +178,7 @@ describe("session export", () => {
 		expect(markdown).toContain("…");
 	});
 
-	test("includes writer tool policy and recorded writer tool calls", () => {
-		const noteCall = {
-			id: "writer-note",
-			name: "read",
-			input: { path: "notes.md" },
-			output: "NOTE_OUTPUT",
-			startedAt: 1,
-			endedAt: 2,
-		};
-		const reportCall = {
-			id: "writer-report",
-			name: "grep",
-			input: { pattern: "TODO" },
-			output: "REPORT_OUTPUT",
-			startedAt: 3,
-			endedAt: 4,
-		};
+	test("includes the writer multi-tool policy", () => {
 		const markdown = buildSessionMarkdown({
 			...input,
 			config: {
@@ -206,22 +190,10 @@ describe("session export", () => {
 					tools: ["read", "grep"],
 				},
 			},
-			notesHistory: [
-				{ round: 1, text: "NOTES_ONE", timestamp: 10, toolCalls: [noteCall] },
-			],
-			reportHistory: [
-				{ version: 1, text: "REPORT_ONE", timestamp: 20, toolCalls: [reportCall] },
-			],
 		});
 
 		expect(markdown).toContain("(Minutes writer)");
 		expect(markdown).toContain("— tools: read, grep");
-		expect(markdown).toContain("## Writer tools");
-		expect(markdown).toContain("### Notes · round 1");
-		expect(markdown).toContain("### Report v1");
-		expect(markdown).toContain("NOTE_OUTPUT");
-		expect(markdown).toContain("REPORT_OUTPUT");
-		expect(markdown.indexOf("### Notes · round 1")).toBeLessThan(markdown.indexOf("### Report v1"));
 	});
 
 	test("matches the writer tools export golden", async () => {

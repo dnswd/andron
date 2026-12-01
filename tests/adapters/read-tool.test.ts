@@ -205,5 +205,6 @@ describe("read tool", () => {
 		const missing = join(root, "gone");
 		const result = await createReadTool(missing).execute({ path: "file.txt" }, new AbortController().signal);
 		expect(result.isError).toBe(true);
+		expect(result.content).toBe("Path not found or unreadable: file.txt");
 	});
 });

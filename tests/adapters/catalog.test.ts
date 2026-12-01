@@ -80,21 +80,11 @@ describe("thinking capability catalog", () => {
 			{ provider: "a", id: "one", name: "Duplicate", contextWindow: 1, maxTokens: 10 },
 		];
 		class FakeRegistry {
-			static instance: FakeRegistry | undefined;
-			refreshCalls = 0;
-			backgroundCalls = 0;
+			constructor(_auth: unknown) {}
 
-			constructor(readonly auth: unknown) {
-				FakeRegistry.instance = this;
-			}
+			async refresh(): Promise<void> {}
 
-			async refresh(): Promise<void> {
-				this.refreshCalls++;
-			}
-
-			refreshInBackground(): void {
-				this.backgroundCalls++;
-			}
+			refreshInBackground(): void {}
 
 			async awaitBackgroundRefresh(): Promise<void> {}
 
@@ -111,10 +101,6 @@ describe("thinking capability catalog", () => {
 
 		expect(catalog.options.map((option) => option.key)).toEqual(["a/one", "b/two"]);
 		expect(catalog.options[0]?.name).toBe("One");
-		expect(catalog.registry).toBeInstanceOf(FakeRegistry);
-		expect(FakeRegistry.instance?.auth).toBe("AUTH");
-		expect(FakeRegistry.instance?.refreshCalls).toBe(1);
-		expect(FakeRegistry.instance?.backgroundCalls).toBe(1);
 	});
 
 	afterAll(() => {

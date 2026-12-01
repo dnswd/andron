@@ -415,10 +415,13 @@ describe("session store", () => {
 		const raw = session({ id: "" });
 		const { id: _id, ...withoutId } = raw;
 		await writeFile(join(dir, folder, "legacy.json"), JSON.stringify(withoutId));
+		await writeFile(join(dir, folder, "legacy-two.json"), JSON.stringify({ ...withoutId, savedAt: 2 }));
 
 		const listed = await store.list("/tmp/project-a");
-		expect(listed).toHaveLength(2);
-		expect(listed.every((entry) => entry.id.length > 0)).toBe(true);
+		const legacyIds = listed.filter((entry) => entry.id !== "placeholder").map((entry) => entry.id);
+		expect(legacyIds).toHaveLength(2);
+		for (const id of legacyIds) expect(id).toMatch(/^[A-Za-z0-9-]+$/u);
+		expect(new Set(legacyIds).size).toBe(2);
 	});
 
 	test("defaults missing momUsage to zero for legacy snapshots", async () => {
@@ -474,8 +477,11 @@ describe("session store", () => {
 	});
 
 	test("migration is a no-op without a legacy file", async () => {
-		const store = createSessionStore(await tempHome());
-		await expect(store.migrateLegacy("/tmp/project-a")).resolves.toBeUndefined();
+		const home = await tempHome();
+		const store = createSessionStore(home);
+		await store.migrateLegacy("/tmp/project-a");
+		expect(await store.list("/tmp/project-a")).toEqual([]);
+		expect(await stat(join(home, "sessions")).catch(() => null)).toBeNull();
 	});
 
 	test("rejects valid JSON snapshots that are not objects", async () => {

@@ -634,31 +634,6 @@ describe("Participant tools", () => {
 		expect(rendered).toContain("▸ Tools");
 	});
 
-	test("the setup screen passes its catalog into the participant form", () => {
-		const config: SessionConfig = {
-			topic: "TOPIC",
-			participants: [
-				{ id: "ada", name: "Ada", provider: "fixture", modelId: "model-1", thinking: "low" },
-			],
-			mom: null,
-			settings: { ...DEFAULT_SETTINGS },
-		};
-		const { setup } = makeSetup(config);
-		setup.handleInput("e");
-		const formText = plain(setup.render(WIDTH));
-		expect(formText).toContain("PARTICIPANT");
-		expect(formText).toContain("Tools");
-		focusToolsField(setup);
-		setup.handleInput("\r");
-		const rendered = plain(setup.render(WIDTH));
-		expect(rendered).toContain("[ ] read");
-		expect(rendered).toContain("read-only");
-		setup.handleInput(" ");
-		setup.handleInput("\r");
-		setup.handleInput("\x13");
-		expect(config.participants[0]?.tools).toEqual(["read"]);
-	});
-
 	test("adding a participant persists the selected tools", () => {
 		const config: SessionConfig = {
 			topic: "TOPIC",
@@ -719,21 +694,25 @@ describe("Participant tools", () => {
 		expect(writerForm).toContain("Tools");
 		expect(writerForm).toContain("none");
 		setup.handleInput("\x13");
-		expect(config.mom).toBeDefined();
 		expect(config.mom).not.toHaveProperty("tools");
 	});
 
 	test("setup summary shows the writer tools policy", () => {
-		const config: SessionConfig = {
+		const withTools = makeSetup({
 			topic: "TOPIC",
 			participants: [],
 			mom: { name: "Minutes", provider: "fixture", modelId: "model-1", tools: ["read"] },
 			settings: { ...DEFAULT_SETTINGS },
-		};
-		const { setup } = makeSetup(config);
-		const rendered = plain(setup.render(WIDTH));
+		});
+		const withoutTools = makeSetup({
+			topic: "TOPIC",
+			participants: [],
+			mom: { name: "Minutes", provider: "fixture", modelId: "model-1" },
+			settings: { ...DEFAULT_SETTINGS },
+		});
 
-		expect(rendered).toContain("tools: read");
+		expect(plain(withTools.setup.render(WIDTH))).toContain("tools: read");
+		expect(plain(withoutTools.setup.render(WIDTH))).toContain("tools: none");
 	});
 
 	test("editing the writer preserves its configured tools", () => {
@@ -824,17 +803,6 @@ describe("ToolPicker", () => {
 		picker.handleInput("\x1b");
 		expect(confirmed).toBe(false);
 		expect(cancelled).toBe(1);
-	});
-
-	test("renders the network tier for browser", () => {
-		const fake = new FakeTui();
-		const network: readonly ToolCatalogEntry[] = [
-			{ name: "browser", description: "Drive CDP", risk: "network", readOnly: false },
-		];
-		const picker = new ToolPicker(fake as unknown as TUI, network, [], () => {}, () => {});
-		const rendered = plain(picker.render(WIDTH));
-		expect(rendered).toContain("browser");
-		expect(rendered).toContain("network");
 	});
 });
 

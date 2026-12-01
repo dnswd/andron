@@ -194,10 +194,10 @@ describe("grep tool", () => {
 		for (const path of [".git", ".git/config", "node_modules", "node_modules/pkg", ".hidden", ".hidden/file.ts"]) {
 			const grep = await runGrep(root, { pattern: "TODO", path });
 			expect(grep.isError).toBe(true);
-			expect(grep.content).toContain("Path is hidden or ignored");
+			expect(grep.content).not.toContain("TODO");
 			const glob = await runGlob(root, { pattern: "*", path });
 			expect(glob.isError).toBe(true);
-			expect(glob.content).toContain("Path is hidden or ignored");
+			expect(glob.content).not.toContain("\n");
 		}
 
 		const env = await runGrep(root, { pattern: "TODO", path: ".env.example" });
@@ -420,7 +420,11 @@ describe("glob tool", () => {
 	test("reports a missing workspace root", async () => {
 		const root = await workspace();
 		const missing = join(root, "gone");
-		expect((await runGrep(missing, { pattern: "x" })).isError).toBe(true);
-		expect((await runGlob(missing, { pattern: "*" })).isError).toBe(true);
+		const grep = await runGrep(missing, { pattern: "x" });
+		const glob = await runGlob(missing, { pattern: "*" });
+		expect(grep.isError).toBe(true);
+		expect(grep.content).toBe("Path not found or outside the workspace: .");
+		expect(glob.isError).toBe(true);
+		expect(glob.content).toBe("Path not found or outside the workspace: .");
 	});
 });

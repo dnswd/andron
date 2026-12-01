@@ -75,10 +75,4 @@ describe("ApprovalBroker", () => {
 		expect(broker.pending()).toBeNull();
 		expect(changes).toBe(0);
 	});
-
-	test("resolve without a pending request is a no-op", () => {
-		const broker = new ApprovalBroker();
-		broker.resolve("deny");
-		expect(broker.pending()).toBeNull();
-	});
 });

@@ -143,8 +143,9 @@ describe("prompt isolation", () => {
 		const quorum = reportDraftPrompt("Minutes", transcript, "TOPIC", "NOTES", true);
 		const forced = reportDraftPrompt("Minutes", transcript, "TOPIC", "NOTES", false);
 
-		expect(quorum.system).toContain("Every participant has reached quorum");
-		expect(forced.system).toContain("round cap was reached");
+		expect(quorum.system).not.toBe(forced.system);
+		expect(quorum.system).not.toContain("round cap");
+		expect(forced.system).toContain("round cap");
 	});
 
 	test("review prompt includes the current report and user steering", () => {

@@ -576,7 +576,7 @@ describe("browser ToolSpec", () => {
 		const { tool } = makeBrowserTool(() => undefined);
 		expect(tool.name).toBe("browser");
 		expect(tool.risk).toBe("network");
-		expect(tool.description).toContain("screenshots are not supported");
+		expect(tool.parameters.required).toEqual(["action"]);
 		const properties = record(tool.parameters.properties);
 		const action = record(properties.action);
 		expect(action.enum).toEqual(["navigate", "snapshot", "click", "type", "eval"]);
@@ -771,19 +771,20 @@ describe("browser ToolSpec", () => {
 
 	test("rejects invalid inputs without attaching", async () => {
 		const { tool, factoryCalls } = makeBrowserTool(() => undefined);
-		const inputs: unknown[] = [
-			undefined,
-			{},
-			{ action: "wat" },
-			{ action: "navigate" },
-			{ action: "click" },
-			{ action: "type", selector: "#x" },
-			{ action: "type" },
-			{ action: "eval" },
+		const inputs: Array<[unknown, string]> = [
+			[undefined, "browser requires an object with an 'action' field"],
+			[{}, "browser action must be one of navigate, snapshot, click, type, eval"],
+			[{ action: "wat" }, "browser action must be one of navigate, snapshot, click, type, eval"],
+			[{ action: "navigate" }, "browser navigate requires a string 'url'"],
+			[{ action: "click" }, "browser click requires a string 'selector'"],
+			[{ action: "type", selector: "#x" }, "browser type requires a string 'text'"],
+			[{ action: "type" }, "browser type requires a string 'selector'"],
+			[{ action: "eval" }, "browser eval requires a string 'expression'"],
 		];
-		for (const input of inputs) {
+		for (const [input, reason] of inputs) {
 			const result = await tool.execute(input, signal());
 			expect(result.isError).toBe(true);
+			expect(result.content).toContain(reason);
 		}
 		expect(factoryCalls()).toBe(0);
 	});

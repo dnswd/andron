@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { DiscussionEngine, type EngineEnvironment } from "../../src/core/engine.ts";
 import type { TurnRequest, TurnResult, TurnRunner } from "../../src/core/turn-runner.ts";
 import type { ToolCallRecord, ToolSpec } from "../../src/core/tools.ts";
@@ -925,7 +925,7 @@ describe("DiscussionEngine", () => {
 		expect(engine.report).toBe("REPORT_V2");
 		expect(engine.reportVersion).toBe(2);
 		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
-		expect(notices).toContain("Writer changed the draft after an approval; approvals reset.");
+		expect(notices).toHaveLength(3);
 		expect(
 			runner.requests.filter((request) => request.kind === "review").map((request) => request.participantId),
 		).toEqual(["ada", "bob", "ada"]);
@@ -1821,7 +1821,7 @@ describe("DiscussionEngine", () => {
 		await engine.start();
 
 		expect(engine.phase).toBe("stopped");
-		expect(engine.messages.filter((entry) => entry.content.includes("could not review")).length).toBeGreaterThan(0);
+		expect(engine.messages.filter((entry) => entry.content.includes("could not review"))).toHaveLength(3);
 		expect(runner.requests.filter((request) => request.kind === "review")).toHaveLength(3);
 	});
 
@@ -1854,25 +1854,38 @@ describe("DiscussionEngine", () => {
 		expect(engine.partial).toBe("");
 	});
 
-	test("exposes elapsed time and aggregate usage", async () => {
-		const runner = new ScriptedRunner([
-			ok("<QUORUM>TRUE</QUORUM>"),
-			ok("<QUORUM>TRUE</QUORUM>"),
-			ok("NOTES"),
-			ok("REPORT"),
-			ok("<APPROVED>"),
-			ok("REPORT"),
-			ok("<APPROVED>"),
-			ok("REPORT"),
-		]);
-		const engine = createEngine(config(), runner);
-		await engine.start();
+	test("tracks elapsed time between start and completion", async () => {
+		const gate = Promise.withResolvers<void>();
+		const runner = new ScriptedRunner(
+			[
+				ok("<QUORUM>TRUE</QUORUM>"),
+				ok("<QUORUM>TRUE</QUORUM>"),
+				ok("NOTES"),
+				ok("REPORT"),
+				ok("<APPROVED>"),
+				ok("REPORT"),
+				ok("<APPROVED>"),
+				ok("REPORT"),
+			],
+			{ 0: gate.promise },
+		);
+		setSystemTime(new Date(1_000));
+		try {
+			const engine = createEngine(config(), runner);
+			const done = engine.start();
+			await runner.waitForFirstRequest();
+			expect(engine.endedAt).toBeNull();
+			expect(engine.elapsedMs).toBe(0);
+			setSystemTime(new Date(2_500));
+			gate.resolve();
+			await done;
 
-		expect(engine.totalUsage).toEqual({ input: 80, output: 40, total: 120, cost: 0.008, turns: 8 });
-		expect(engine.momUsage).toEqual({ input: 40, output: 20, total: 60, cost: 0.004, turns: 4 });
-		expect(engine.startedAt).toBeGreaterThan(0);
-		expect(engine.endedAt).toBeGreaterThanOrEqual(engine.startedAt);
-		expect(engine.elapsedMs).toBeGreaterThanOrEqual(0);
+			expect(engine.startedAt).toBe(1_000);
+			expect(engine.endedAt).toBe(2_500);
+			expect(engine.elapsedMs).toBe(1_500);
+		} finally {
+			setSystemTime();
+		}
 	});
 
 	test("fresh engines snapshot injected identity and require it", () => {

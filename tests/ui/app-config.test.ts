@@ -40,11 +40,13 @@ const PROMPTS: PromptLibrary = {
 	resolve: async (config) => config,
 };
 
-function makeStores(): AppStores {
+function makeStores(saved: StoredConfig[] = []): AppStores {
 	const configStore: ConfigStore = {
 		path: "config.json",
 		load: async () => null,
-		save: async () => {},
+		save: async (value) => {
+			saved.push(value);
+		},
 	};
 	const sessionStore: SessionStore = {
 		save: () => {},
@@ -108,11 +110,6 @@ beforeAll(() => {
 });
 
 describe("config load tool filtering", () => {
-	test("keeps only tools the current build exposes", () => {
-		const config = configFromStored(stored(["read", "bash", "read", "removed"]), CATALOG, ["read"]);
-		expect(config.participants[0]?.tools).toEqual(["read"]);
-	});
-
 	test("keeps read/edit/write/grep/glob while dropping unknown names", () => {
 		const config = configFromStored(
 			stored(["read", "grep", "glob", "edit", "write", "bash", "ghost"]),
@@ -122,20 +119,13 @@ describe("config load tool filtering", () => {
 		expect(config.participants[0]?.tools).toEqual(["read", "grep", "glob", "edit", "write"]);
 	});
 
-	test("keeps shell only when it is explicitly allowlisted", () => {
-		const disabled = configFromStored(stored(["read"]), CATALOG, ["read", "shell"]);
-		const enabled = configFromStored(stored(["shell"]), CATALOG, ["read", "shell"]);
+	test.each(["shell", "browser"])("keeps %s only when the build exposes it", (name) => {
+		const allowed = ["read", name];
+		const disabled = configFromStored(stored(["read", name]), CATALOG, ["read"]);
+		const enabled = configFromStored(stored(["read", name]), CATALOG, allowed);
 
 		expect(disabled.participants[0]?.tools).toEqual(["read"]);
-		expect(enabled.participants[0]?.tools).toEqual(["shell"]);
-	});
-
-	test("keeps browser only when the CDP tool is available", () => {
-		const disabled = configFromStored(stored(["read", "browser"]), CATALOG, ["read"]);
-		const enabled = configFromStored(stored(["read", "browser"]), CATALOG, ["read", "browser"]);
-
-		expect(disabled.participants[0]?.tools).toEqual(["read"]);
-		expect(enabled.participants[0]?.tools).toEqual(["read", "browser"]);
+		expect(enabled.participants[0]?.tools).toEqual(allowed);
 	});
 
 	test("omits the tools field when no configured name survives", () => {
@@ -186,7 +176,7 @@ describe("config load tool filtering", () => {
 });
 
 describe("App setup wiring", () => {
-	test("passes the build tool catalog into the participant form", async () => {
+	test("passes the build tool catalog into the participant form and persists the selection", async () => {
 		const catalog = {
 			registry: { find: () => undefined, getAll: () => [] },
 			options: [
@@ -200,7 +190,8 @@ describe("App setup wiring", () => {
 				},
 			],
 		} as unknown as Catalog;
-		const app = new App(makeUi(), catalog, makeStores(), null, []);
+		const saved: StoredConfig[] = [];
+		const app = new App(makeUi(), catalog, makeStores(saved), null, []);
 		app.handleInput("e");
 		const form = plain(app.render(100));
 		expect(form).toContain("PARTICIPANT");
@@ -222,6 +213,11 @@ describe("App setup wiring", () => {
 		expect(picker).toMatch(/write · mutating/u);
 		expect(picker).toMatch(/shell · host/u);
 		expect(picker).not.toContain("browser");
+		app.handleInput(" ");
+		app.handleInput("\r");
+		app.handleInput("\x13");
+		await Promise.resolve();
+		expect(saved.at(-1)?.participants[0]?.tools).toEqual(["read"]);
 		await app.flush();
 	});
 

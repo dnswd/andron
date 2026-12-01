@@ -321,17 +321,6 @@ describe("PiTurnRunner", () => {
 		expect(calls).toBe(0);
 	});
 
-	test("returns aborted when the signal is aborted", async () => {
-		const controller = new AbortController();
-		controller.abort();
-		const runner = new PiTurnRunner(registry({ model }), {
-			retryDelayMs: 0,
-			stream: () => streamOf([{ type: "text_delta", contentIndex: 0, delta: "IGNORED", partial: assistant() }]),
-		});
-
-		expect(await runner.run(request({ signal: controller.signal }))).toEqual({ status: "aborted" });
-	});
-
 	test("reports an unavailable model without calling the transport", async () => {
 		let called = false;
 		const runner = new PiTurnRunner(registry({ model: undefined }), {

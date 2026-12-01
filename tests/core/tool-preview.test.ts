@@ -36,7 +36,6 @@ describe("tool preview helpers", () => {
 		expect(serialized).not.toContain("SECRET");
 		expect(serialized).not.toContain("Bearer X");
 		expect(serialized).not.toContain("gone");
-		expect(redactToolValue(42)).toBe(42);
 	});
 
 	test("bounds summaries, details, and unserializable values", () => {

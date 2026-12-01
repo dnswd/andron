@@ -235,7 +235,6 @@ describe("shell tool", () => {
 			".:printf other",
 			"sub:printf cached",
 		]);
-		expect(sessionSpec.resetSession).toBeDefined();
 		sessionSpec.resetSession?.();
 		await run(sessionSpec, { command: "printf cached" });
 		expect(sessionRequests.map((request) => `${request.cwd}:${request.command}`)).toEqual([
@@ -373,13 +372,16 @@ describe("shell tool", () => {
 
 	test("reports cwd stat errors without spawning", async () => {
 		const root = await workspace();
-		await mkdir(join(root, "sub"));
-		await chmod(join(root, "sub"), 0o000);
+		await mkdir(join(root, "blocked", "sub"), { recursive: true });
+		await chmod(join(root, "blocked"), 0o000);
+		const marker = join(root, "spawn-marker");
 		try {
-			const result = await run(tool(root), { command: "pwd", cwd: "sub" });
+			const result = await run(tool(root), { command: `touch '${marker}'`, cwd: "blocked/sub" });
 			expect(result.isError).toBe(true);
+			expect(result.content).toContain("Shell cwd is unavailable");
+			expect(await fileExists(marker)).toBe(false);
 		} finally {
-			await chmod(join(root, "sub"), 0o700);
+			await chmod(join(root, "blocked"), 0o700);
 		}
 	});
 });

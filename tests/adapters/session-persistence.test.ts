@@ -121,15 +121,6 @@ describe("session persistence ordering", () => {
 		expect(synced).toEqual(["session-a", "session-b"]);
 	});
 
-	test("delete cleanup swallows remove failures", async () => {
-		deleteSessionArtifacts(
-			{ delete: () => undefined },
-			{ remove: async () => Promise.reject(new Error("REMOVE_DOWN")) },
-			state(),
-		);
-		await Promise.resolve();
-	});
-
 	test("wires open healing and delete cleanup", async () => {
 		const events: string[] = [];
 		const snapshot = state({ id: "session-wired" });
@@ -164,6 +155,23 @@ describe("session persistence ordering", () => {
 		);
 
 		expect(events).toEqual(["sync:session-wired", "delete:session-wired", "remove:session-wired"]);
+
+		deleteSessionArtifacts(
+			{
+				delete: (value) => {
+					events.push(`delete:${value.id}`);
+				},
+			},
+			{
+				remove: async () => {
+					throw new Error("REMOVE_DOWN");
+				},
+			},
+			snapshot,
+		);
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(events.at(-1)).toBe("delete:session-wired");
 	});
 
 	test("flush waits for an in-flight sync", async () => {

@@ -55,9 +55,9 @@ describe("filterToolNames", () => {
 	});
 
 	test("keeps known names in configured order and drops unknowns/duplicates", () => {
-		expect(filterToolNames(["bash", "read", "read", "ghost", " edit "], ["read", "edit"])).toEqual([
-			"read",
+		expect(filterToolNames([" edit ", "ghost", "read", "edit", "bash"], ["read", "edit"])).toEqual([
 			"edit",
+			"read",
 		]);
 	});
 
