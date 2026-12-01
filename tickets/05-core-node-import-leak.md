@@ -77,7 +77,7 @@ Tradeoff: a small constructor API change touching every `new DiscussionEngine` c
 
 - Introduced `EngineEnvironment` with `sessionId`/`cwd`; `App` supplies `randomUUID()`/`process.cwd()` at the boundary, and resume state overrides them.
 - Removed the `node:crypto` import and direct `process.cwd()` access from core.
-- Added a core purity guard and updated `docs/ARCHITECTURE.md`.
-- Accepted low items: the purity guard is textual (misses alternate imports or `process` access); empty `sessionId`/`cwd` are not validated (caller responsibility).
+- Updated `docs/ARCHITECTURE.md` with the dependency rule. `tests/core/core-purity.test.ts` was added in `d13eb85` but deleted in `48e4912` because source-text scans are forbidden by the test policy; the invariant remains documented in ARCHITECTURE and currently holds by inspection, so no automated purity guard remains.
+- Accepted low item: empty `sessionId`/`cwd` are not validated (caller responsibility).
 
 Verification: verifier PASS; `bun test` and `bun run typecheck` clean; no `any`/new `as` in production changes.

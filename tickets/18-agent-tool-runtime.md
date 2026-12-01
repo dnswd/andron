@@ -4,7 +4,7 @@
 - **Priority:** P1
 - **Type:** Epic / Feature
 - **Status:** Resolved — 2026-11-30
-- **Resolution commits:** `0cde611`, `2cda445`, `b1c269a`, `5a9fe29`, `7d18530`, `8d2cafd`, `213f00d`, `e371721`, `bb8fe15`
+- **Resolution commits:** `0cde611`, `2cda445`, `b1c269a`, `5a9fe29`, `7d18530`, `8d2cafd`, `213f00d`, `e371721`, `bb8fe15`; fix commits `fbcb27d`, `bb627f0`, `4c2ac17`, `57ebd69`, `28b8760` are listed under milestones
 - **Area:** `src/core/turn-runner.ts`, `src/core/engine.ts`, `src/adapters/pi-turn-runner.ts`, new `src/adapters/tools/`, UI
 - **Source:** "see tool calls, currently we can't see each tool call"; "enable disable tool per agent"; "read/edit/shell/search/browser tool"
 - **Found:** 2026-11-30

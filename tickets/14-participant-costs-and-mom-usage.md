@@ -76,6 +76,6 @@ The roster shows per-participant tokens but not cost, while the header shows onl
 - The roster, compact roster, and MINUTES view always show tokens and cost for every agent, including zero (`0 tok · —`).
 - Export always includes usage, using the same `humanCost` conventions as the UI (`—`, 4dp under $0.01, 2dp otherwise); follow-up `fe48ad9` aligned export formatting with the UI.
 - Discussion/setup goldens were updated and a `roster-costs-96` golden added.
-- Note: the export payload wiring at `src/ui/discussion/screen.ts:389` remains untested non-logic wiring, accepted under the composition-root exemption.
+- Note: the export payload wiring at `src/ui/discussion/screen.ts:491-517` remains untested non-logic wiring, accepted under the composition-root exemption.
 
 Verification: verifier PASS; `bun test` 212 pass / 0 fail; `bun run typecheck` clean; engine/export/session-store at 100.00% lines and functions; no `any`/new `as` in production changes.

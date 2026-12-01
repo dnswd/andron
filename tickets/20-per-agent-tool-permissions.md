@@ -69,7 +69,7 @@ Participants have no tool configuration. Once the runtime exists (ticket 18), ea
 
 - Participant `tools` allowlists are built from the runner's `ToolSpec`s (read-only catalog), with a Tools field and multi-select picker in the setup form.
 - Editing preserves the existing allowlist, filters unknown/duplicate entries against the catalog, and omits an empty selection; config is filtered on load.
-- Restored/completed sessions keep their historical policy, and the writer form remains tool-less by runtime design.
+- Restored/completed sessions keep their historical policy. At `b1c269a` the writer form was tool-less by runtime design; ticket 28 (`bb8fe15`) later added writer tools, so the old “writer form tool-less” statement is historical, not current.
 - Writer tool permissions are deferred to ticket 28; unavailable configured tools are silently dropped at request time (the engine resolves only known specs), and historical config may carry into a new setup until load filtering runs.
 
 Verification: verifier PASS; `bun test` 332 pass / 0 fail; `bun run typecheck` clean; core/tools/tool-picker at 100.00% lines and functions; no `any`/new `as` in production changes.

@@ -128,7 +128,7 @@ Typing in the composer appends a `USER STEERING` message to the public transcrip
 
 - a participant's log shows every turn that speaker produced, with the reasoning summary and the complete public reply/review, in order;
 - `←→` switches speakers, including the Minutes writer;
-- the Minutes writer's log shows every notes update per round and every report draft/revision (`v1`, `v2 · after Pragmatist`, …), not just the latest report, including any tool calls used for that writer turn;
+- the Minutes writer's log shows every notes update per round and every report draft/revision (`v1`, `v2 · after Pragmatist`, …), not just the latest report, including tool calls for logged notes/report revisions (no-op or failed revisions may create no history entry and therefore no writer tool log);
 - if the selected speaker is currently generating, the live reasoning/text stream appears at the tail of their log.
 
 The log is user-facing only. Reasoning is stored on the message for the UI and Markdown export; prompt builders serialize `content` only, so no participant, the Minutes writer, or report reviewer ever receives another agent's reasoning. A message's `thinking` is never included in `renderTranscript()`.
