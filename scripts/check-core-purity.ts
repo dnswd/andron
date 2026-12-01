@@ -56,7 +56,10 @@ function isProcessPropertyName(node: ts.Identifier, parent: ts.Node | undefined)
 	}
 	return (
 		(ts.isPropertyAssignment(parent) && parent.name === node) ||
+		(ts.isPropertySignature(parent) && parent.name === node) ||
+		(ts.isMethodSignature(parent) && parent.name === node) ||
 		(ts.isMethodDeclaration(parent) && parent.name === node) ||
+		(ts.isEnumMember(parent) && parent.name === node) ||
 		(ts.isPropertyDeclaration(parent) && parent.name === node) ||
 		(ts.isGetAccessorDeclaration(parent) && parent.name === node) ||
 		(ts.isSetAccessorDeclaration(parent) && parent.name === node) ||
@@ -65,6 +68,11 @@ function isProcessPropertyName(node: ts.Identifier, parent: ts.Node | undefined)
 		(ts.isLabeledStatement(parent) && parent.label === node) ||
 		(ts.isBreakOrContinueStatement(parent) && parent.label === node)
 	);
+}
+
+function staticModuleSpecifier(expression: ts.Expression): string | null {
+	if (ts.isStringLiteral(expression) || ts.isNoSubstitutionTemplateLiteral(expression)) return expression.text;
+	return null;
 }
 
 function scanSource(file: string, text: string, coreDir: string): Violation[] {
@@ -101,8 +109,13 @@ function scanSource(file: string, text: string, coreDir: string): Violation[] {
 			const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
 			const isRequire = ts.isIdentifier(node.expression) && node.expression.text === "require";
 			const argument = node.arguments[0];
-			if ((isDynamicImport || isRequire) && argument && ts.isStringLiteral(argument)) {
-				checkSpecifier(node, argument.text);
+			if ((isDynamicImport || isRequire) && argument) {
+				const specifier = staticModuleSpecifier(argument);
+				if (specifier !== null) {
+					checkSpecifier(node, specifier);
+				} else if (ts.isTemplateExpression(argument)) {
+					report(node, "unverifiable dynamic module specifier");
+				}
 			}
 		} else if (
 			ts.isElementAccessExpression(node) &&
