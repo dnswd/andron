@@ -227,38 +227,65 @@ describe("tool visibility", () => {
 		expect(text).toContain("waiting for result…");
 	});
 
-	test("writer log shows recorded tool calls", async () => {
+	test("writer log renders attempt statuses and tool calls", async () => {
 		const engine = makeEngine();
-		engine.notesHistory.push({
-			round: 1,
-			text: "NOTES_WITH_TOOL",
-			timestamp: T0 + 1_000,
-			toolCalls: [
-				{
-					id: "note-tool",
-					name: "read",
-					input: { path: "notes.md" },
-					output: "NOTE_TOOL_OUTPUT",
-					startedAt: T0 + 900,
-					endedAt: T0 + 1_000,
-				},
-			],
-		});
-		engine.reportHistory.push({
-			version: 1,
-			text: "REPORT_WITH_TOOL",
-			timestamp: T0 + 2_000,
-			toolCalls: [
-				{
-					id: "report-tool",
-					name: "read",
-					input: { path: "report.md" },
-					output: "REPORT_TOOL_OUTPUT",
-					startedAt: T0 + 1_900,
-					endedAt: T0 + 2_000,
-				},
-			],
-		});
+		const noteCall = {
+			id: "note-tool",
+			name: "read",
+			input: { path: "notes.md" },
+			output: "NOTE_TOOL_OUTPUT",
+			startedAt: T0 + 900,
+			endedAt: T0 + 1_000,
+		};
+		const reportCall = {
+			id: "report-tool",
+			name: "read",
+			input: { path: "report.md" },
+			output: "REPORT_TOOL_OUTPUT",
+			startedAt: T0 + 1_900,
+			endedAt: T0 + 2_000,
+		};
+		engine.notesHistory.push({ round: 1, text: "NOTES_WITH_TOOL", timestamp: T0 + 1_000 });
+		engine.reportHistory.push({ version: 1, text: "REPORT_WITH_TOOL", timestamp: T0 + 2_000 });
+		engine.reportVersion = 1;
+		engine.writerAttempts.push(
+			{
+				task: "notes",
+				round: 1,
+				version: 0,
+				status: "ok",
+				startedAt: T0 + 900,
+				endedAt: T0 + 1_000,
+				toolCalls: [noteCall],
+			},
+			{
+				task: "report",
+				round: 1,
+				version: 0,
+				resultVersion: 1,
+				status: "ok",
+				startedAt: T0 + 1_900,
+				endedAt: T0 + 2_000,
+				toolCalls: [reportCall],
+			},
+			{
+				task: "revision",
+				round: 1,
+				version: 1,
+				status: "no-change",
+				startedAt: T0 + 3_000,
+				endedAt: T0 + 3_100,
+			},
+			{
+				task: "revision",
+				round: 1,
+				version: 1,
+				status: "error",
+				startedAt: T0 + 4_000,
+				endedAt: T0 + 4_100,
+				error: "VERIFY_DOWN",
+			},
+		);
 		engine.current = { participantId: "mom", kind: "notes" };
 		const { screen } = makeFixture(engine);
 		screen.handleInput("\x14");
@@ -267,11 +294,71 @@ describe("tool visibility", () => {
 		const rendered = screen.render(WIDTH);
 		const text = plain(rendered);
 
+		expect(text).toContain("notes · round 1 · ok");
+		expect(text).toContain("report v1 · ok");
+		expect(text).toContain("revision v1 · no-change");
+		expect(text).toContain("revision v1 · error");
+		expect(text).toContain("VERIFY_DOWN");
 		expect(text).toContain("NOTE_TOOL_OUTPUT");
 		expect(text).toContain("REPORT_TOOL_OUTPUT");
 		expect(text).toContain("notes.md");
 		expect(text).toContain("report.md");
 		await checkGolden("writer-log-tools", rendered);
+	});
+
+	test("writer log falls back to legacy history until attempts arrive", () => {
+		const engine = makeEngine();
+		engine.notesHistory.push({
+			round: 1,
+			text: "LEGACY_NOTES",
+			timestamp: T0 + 1_000,
+			toolCalls: [
+				{
+					id: "legacy-note-tool",
+					name: "read",
+					input: { path: "legacy.md" },
+					output: "LEGACY_TOOL_OUTPUT",
+					startedAt: T0 + 900,
+					endedAt: T0 + 1_000,
+				},
+			],
+		});
+		engine.reportHistory.push({ version: 1, text: "LEGACY_REPORT", timestamp: T0 + 1_500 });
+		engine.current = { participantId: "mom", kind: "notes" };
+		const { screen } = makeFixture(engine);
+		screen.handleInput("\x14");
+		engine.current = null;
+		expect(plain(screen.render(WIDTH))).toContain("LEGACY_TOOL_OUTPUT");
+		expect(plain(screen.render(WIDTH))).toContain("LEGACY_REPORT");
+
+		engine.writerAttempts.push({
+			task: "revision",
+			round: 1,
+			version: 1,
+			status: "no-change",
+			startedAt: T0 + 2_000,
+			endedAt: T0 + 2_100,
+		});
+		const refreshed = plain(screen.render(WIDTH));
+		expect(refreshed).toContain("revision v1 · no-change");
+		expect(refreshed).not.toContain("notes · round 1 · ok");
+	});
+
+	test("legacy writer log falls back to latest notes and report text", () => {
+		const engine = makeEngine();
+		engine.notes = "LATEST_LEGACY_NOTES";
+		engine.report = "LATEST_LEGACY_REPORT";
+		engine.reportVersion = 1;
+		engine.endedAt = T0 + 5_000;
+		engine.current = { participantId: "mom", kind: "report" };
+		const { screen } = makeFixture(engine);
+		screen.handleInput("\x14");
+		engine.current = null;
+		const text = plain(screen.render(WIDTH));
+
+		expect(text).toContain("LATEST_LEGACY_NOTES");
+		expect(text).toContain("LATEST_LEGACY_REPORT");
+		expect(text).toContain("report v1");
 	});
 
 	test("ctrl+s export includes writer tools and history", async () => {
@@ -301,8 +388,45 @@ describe("tool visibility", () => {
 			startedAt: 1,
 			endedAt: 2,
 		};
-		engine.notesHistory.push({ round: 1, text: "NOTES", timestamp: T0 + 1, toolCalls: [toolCall] });
-		engine.reportHistory.push({ version: 1, text: "REPORT", timestamp: T0 + 2, toolCalls: [toolCall] });
+		engine.notesHistory.push({ round: 1, text: "NOTES", timestamp: T0 + 1 });
+		engine.reportHistory.push({ version: 1, text: "REPORT", timestamp: T0 + 2 });
+		engine.writerAttempts.push(
+			{
+				task: "notes",
+				round: 1,
+				version: 0,
+				status: "ok",
+				startedAt: T0 + 1,
+				endedAt: T0 + 2,
+				toolCalls: [toolCall],
+			},
+			{
+				task: "report",
+				round: 1,
+				version: 0,
+				resultVersion: 1,
+				status: "ok",
+				startedAt: T0 + 3,
+				endedAt: T0 + 4,
+			},
+			{
+				task: "revision",
+				round: 1,
+				version: 1,
+				status: "no-change",
+				startedAt: T0 + 5,
+				endedAt: T0 + 6,
+			},
+			{
+				task: "revision",
+				round: 1,
+				version: 1,
+				status: "error",
+				startedAt: T0 + 7,
+				endedAt: T0 + 8,
+				error: "EXPORT_VERIFY_DOWN",
+			},
+		);
 		const screen = new DiscussionScreen(new FakeTui() as unknown as TUI, engine, sessionConfig, {
 			onReturnToSetup: () => {},
 			onQuit: () => {},
@@ -328,7 +452,11 @@ describe("tool visibility", () => {
 			}
 			if (!path) throw new Error("export file was not written");
 			const markdown = await readFile(path, "utf8");
-			expect(markdown).toContain("## Writer tools");
+			expect(markdown).toContain("## Writer attempts");
+			expect(markdown).toContain("### Notes · round 1 · ok");
+			expect(markdown).toContain("### Revision v1 · no-change");
+			expect(markdown).toContain("### Revision v1 · error");
+			expect(markdown).toContain("- error: EXPORT_VERIFY_DOWN");
 			expect(markdown).toContain("tools: read");
 			expect(markdown).toContain("WRITER_EXPORT_OUTPUT");
 		} finally {

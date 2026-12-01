@@ -5,7 +5,9 @@ import { isRecord } from "../core/guards.ts";
 import { MAX_FILE_MUTATIONS, normalizeToolNames, type FileMutation, type ToolCallRecord } from "../core/tools.ts";
 import {
 	emptyUsage,
+	MAX_WRITER_ATTEMPTS,
 	MESSAGE_KIND_LABELS,
+	synthesizeWriterAttempts,
 	THINKING_LEVELS,
 	type HarnessSettings,
 	type MomConfig,
@@ -19,6 +21,7 @@ import {
 	type TopicAttachment,
 	type TranscriptMessage,
 	type UsageTotals,
+	type WriterAttempt,
 } from "../core/types.ts";
 
 const SESSION_ID = /^[A-Za-z0-9-]+$/;
@@ -301,6 +304,40 @@ function sanitizeReportHistory(value: unknown): ReportVersion[] | null {
 	return history;
 }
 
+function sanitizeWriterAttempts(value: unknown): WriterAttempt[] | null {
+	if (!Array.isArray(value)) return null;
+	const attempts: WriterAttempt[] = [];
+	for (const entry of value) {
+		if (!isRecord(entry)) return null;
+		const { task, round, version, resultVersion, status, startedAt, endedAt, error } = entry;
+		if (task !== "notes" && task !== "report" && task !== "revision") return null;
+		if (status !== "ok" && status !== "no-change" && status !== "error") return null;
+		if (!isFiniteNumber(round) || !isFiniteNumber(version) || !isFiniteNumber(startedAt) || !isFiniteNumber(endedAt)) {
+			return null;
+		}
+		if (resultVersion !== undefined && !isFiniteNumber(resultVersion)) return null;
+		if (error !== undefined && typeof error !== "string") return null;
+		let toolCalls: ToolCallRecord[] | undefined;
+		if (entry.toolCalls !== undefined) {
+			const parsed = sanitizeToolCalls(entry.toolCalls);
+			if (!parsed) return null;
+			toolCalls = parsed;
+		}
+		attempts.push({
+			task,
+			round,
+			version,
+			...(isFiniteNumber(resultVersion) ? { resultVersion } : {}),
+			status,
+			startedAt,
+			endedAt,
+			...(toolCalls ? { toolCalls } : {}),
+			...(typeof error === "string" ? { error } : {}),
+		});
+	}
+	return attempts.slice(-MAX_WRITER_ATTEMPTS);
+}
+
 function sanitizeFeedback(value: unknown, fallbackReviewerIndex: number): ReportFeedback | null {
 	if (!isRecord(value)) return null;
 	const { reviewerId, reviewerName, feedback, approved, reviewerIndex } = value;
@@ -411,6 +448,14 @@ function sanitize(raw: unknown, cwd: string): PersistedSessionState | null {
 		if (!parsed) return null;
 		fileMutations = parsed.slice(-MAX_FILE_MUTATIONS);
 	}
+	let writerAttempts: WriterAttempt[];
+	if (raw.writerAttempts === undefined) {
+		writerAttempts = synthesizeWriterAttempts(notesHistory, reportHistory, raw.round).slice(-MAX_WRITER_ATTEMPTS);
+	} else {
+		const parsed = sanitizeWriterAttempts(raw.writerAttempts);
+		if (!parsed) return null;
+		writerAttempts = parsed;
+	}
 	let pendingRevision: ReportFeedback | null = null;
 	if (raw.pendingRevision !== null) {
 		const parsed = sanitizeFeedback(raw.pendingRevision, reviewIndex);
@@ -432,6 +477,7 @@ function sanitize(raw: unknown, cwd: string): PersistedSessionState | null {
 		report: raw.report,
 		reportVersion: raw.reportVersion,
 		reportHistory,
+		writerAttempts,
 		currentIndex: raw.currentIndex,
 		reviewIndex,
 		pass: raw.pass,

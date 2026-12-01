@@ -1,7 +1,7 @@
 import { getMarkdownTheme, Markdown, theme, truncateToWidth, wrapTextWithAnsi } from "@oh-my-pi/pi-tui";
 import type { DiscussionEngine } from "../../core/engine.ts";
 import type { ToolCallRecord } from "../../core/tools.ts";
-import { MESSAGE_KIND_LABELS, type ParticipantConfig } from "../../core/types.ts";
+import { MESSAGE_KIND_LABELS, type ParticipantConfig, type WriterAttempt } from "../../core/types.ts";
 import { spinnerGlyph } from "../components/chrome.ts";
 import { logToolCallLines } from "./tool-call.ts";
 
@@ -37,8 +37,52 @@ export function participantLogLines(engine: DiscussionEngine, participant: Parti
 	return lines;
 }
 
-/** Minutes writer history: every notes update and every report draft/revision. */
+/** Minutes writer history: attempt journal with legacy history fallback. */
 export function momLogLines(engine: DiscussionEngine, width: number): string[] {
+	if (engine.writerAttempts.length === 0) return legacyMomLogLines(engine, width);
+	const notesByRound = new Map(engine.notesHistory.map((entry) => [entry.round, entry.text]));
+	const reportsByVersion = new Map(engine.reportHistory.map((entry) => [entry.version, entry.text]));
+	const lines: string[] = [];
+	for (const attempt of engine.writerAttempts) {
+		lines.push(
+			truncateToWidth(
+				`${theme.fg("thinkingText", "✻")} ${theme.fg("muted", writerAttemptLabel(attempt))}`,
+				width,
+			),
+		);
+		const text = writerAttemptText(attempt, notesByRound, reportsByVersion);
+		if (text) {
+			const markdown = new Markdown(text, 2, 0, getMarkdownTheme()).render(width);
+			lines.push(...markdown.map((line) => truncateToWidth(line, width)));
+		}
+		if (attempt.status === "error") {
+			lines.push(truncateToWidth(theme.fg("error", `  ${attempt.error ?? "writer turn failed"}`), width));
+		}
+		for (const call of attempt.toolCalls ?? []) lines.push(...logToolCallLines(call, width));
+		lines.push("");
+	}
+	return lines;
+}
+
+function writerAttemptLabel(attempt: WriterAttempt): string {
+	if (attempt.task === "notes") return `notes · round ${attempt.round} · ${attempt.status}`;
+	if (attempt.task === "report") return `report v${attempt.resultVersion ?? 1} · ${attempt.status}`;
+	const result = attempt.resultVersion === undefined ? "" : ` → v${attempt.resultVersion}`;
+	return `revision v${attempt.version}${result} · ${attempt.status}`;
+}
+
+function writerAttemptText(
+	attempt: WriterAttempt,
+	notesByRound: ReadonlyMap<number, string>,
+	reportsByVersion: ReadonlyMap<number, string>,
+): string {
+	if (attempt.status !== "ok") return "";
+	if (attempt.task === "notes") return notesByRound.get(attempt.round) ?? "";
+	if (attempt.resultVersion === undefined) return "";
+	return reportsByVersion.get(attempt.resultVersion) ?? "";
+}
+
+function legacyMomLogLines(engine: DiscussionEngine, width: number): string[] {
 	const entries: Array<{ at: number; label: string; text: string; toolCalls?: ToolCallRecord[] }> = [];
 	for (const note of engine.notesHistory) {
 		entries.push({

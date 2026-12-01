@@ -137,8 +137,63 @@ export interface ReportVersion {
 	timestamp: number;
 	/** Reviewer whose feedback produced this revision. */
 	after?: string;
-	/** Writer tool calls used to produce this report version. */
+	/** Legacy writer tool calls; superseded by WriterAttempt.toolCalls. */
 	toolCalls?: ToolCallRecord[];
+}
+
+export type WriterAttemptTask = "notes" | "report" | "revision";
+export type WriterAttemptStatus = "ok" | "no-change" | "error";
+
+/** One committed Minutes-writer turn, including no-op and failed attempts. */
+export interface WriterAttempt {
+	task: WriterAttemptTask;
+	round: number;
+	/** Version the turn operated on: 0 for notes/report draft, current version for revision. */
+	version: number;
+	/** Version produced by a successful report/revision. */
+	resultVersion?: number;
+	status: WriterAttemptStatus;
+	startedAt: number;
+	endedAt: number;
+	toolCalls?: ToolCallRecord[];
+	error?: string;
+}
+
+export const MAX_WRITER_ATTEMPTS = 200;
+
+/** Build legacy journal entries from notes/report history that predates writerAttempts. */
+export function synthesizeWriterAttempts(
+	notesHistory: readonly PersistedSessionState["notesHistory"][number][],
+	reportHistory: readonly ReportVersion[],
+	fallbackRound: number,
+): WriterAttempt[] {
+	const attempts: WriterAttempt[] = [];
+	for (const note of notesHistory) {
+		const at = note.timestamp ?? 0;
+		attempts.push({
+			task: "notes",
+			round: note.round,
+			version: 0,
+			status: "ok",
+			startedAt: at,
+			endedAt: at,
+			...(note.toolCalls?.length ? { toolCalls: note.toolCalls } : {}),
+		});
+	}
+	for (const report of reportHistory) {
+		const task: WriterAttemptTask = report.version === 1 ? "report" : "revision";
+		attempts.push({
+			task,
+			round: fallbackRound,
+			version: task === "report" ? 0 : report.version - 1,
+			resultVersion: report.version,
+			status: "ok",
+			startedAt: report.timestamp,
+			endedAt: report.timestamp,
+			...(report.toolCalls?.length ? { toolCalls: report.toolCalls } : {}),
+		});
+	}
+	return attempts.sort((left, right) => left.startedAt - right.startedAt || left.endedAt - right.endedAt);
 }
 
 /** Crash-safe snapshot of an in-progress session. */
@@ -156,6 +211,8 @@ export interface PersistedSessionState {
 	report: string;
 	reportVersion: number;
 	reportHistory: ReportVersion[];
+	/** Committed writer turns, oldest first and bounded. */
+	writerAttempts: WriterAttempt[];
 	currentIndex: number;
 	reviewIndex: number;
 	pass: number;

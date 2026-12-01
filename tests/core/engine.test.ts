@@ -181,6 +181,31 @@ class ToolAwareRunner implements TurnRunner {
 	}
 }
 
+class CallsThenResultRunner implements TurnRunner {
+	requests: TurnRequest[] = [];
+	#script: Array<{ result: TurnResult; calls?: ToolCallRecord[] }>;
+
+	constructor(script: Array<{ result: TurnResult; calls?: ToolCallRecord[] }>) {
+		this.#script = script.slice();
+	}
+
+	async run(request: TurnRequest): Promise<TurnResult> {
+		this.requests.push(request);
+		const entry = this.#script.shift();
+		if (!entry) return { status: "error", error: "no scripted result" };
+		for (const call of entry.calls ?? []) {
+			request.onToolStart?.(call);
+			request.onToolEnd?.(call);
+		}
+		if (entry.result.status === "ok") request.onDelta(entry.result.text);
+		return entry.result;
+	}
+
+	effectiveThinking(_provider: string, _modelId: string, requested: ThinkingLevel): ThinkingLevel {
+		return requested;
+	}
+}
+
 class MutationRunner implements TurnRunner {
 	requests: TurnRequest[] = [];
 	#results: TurnResult[];
@@ -749,38 +774,70 @@ describe("DiscussionEngine", () => {
 		for (const request of writerRequests) {
 			expect(request.tools?.map((tool) => tool.name)).toEqual(["read"]);
 		}
-		expect(engine.notesHistory[0]?.toolCalls).toEqual([noteCall]);
-		expect(engine.reportHistory[0]?.toolCalls).toEqual([reportCall]);
-		expect(engine.reportHistory[1]?.toolCalls).toEqual([revisionCall]);
+		expect(engine.writerAttempts).toHaveLength(3);
+		expect(engine.writerAttempts[0]).toMatchObject({
+			task: "notes",
+			round: 1,
+			version: 0,
+			status: "ok",
+			toolCalls: [noteCall],
+		});
+		expect(engine.writerAttempts[1]).toMatchObject({
+			task: "report",
+			round: 1,
+			version: 0,
+			resultVersion: 1,
+			status: "ok",
+			toolCalls: [reportCall],
+		});
+		expect(engine.writerAttempts[2]).toMatchObject({
+			task: "revision",
+			round: 1,
+			version: 1,
+			resultVersion: 2,
+			status: "ok",
+			toolCalls: [revisionCall],
+		});
+		expect(engine.notesHistory[0]?.toolCalls).toBeUndefined();
+		expect(engine.reportHistory[0]?.toolCalls).toBeUndefined();
+		expect(engine.reportHistory[1]?.toolCalls).toBeUndefined();
 		expect(engine.reportHistory[1]?.after).toBe("Ada");
 		expect(engine.fileMutations).toEqual([]);
 		expect(engine.messages.find((entry) => entry.authorId === "ada")?.toolCalls).toBeUndefined();
 		expect(engine.messages.find((entry) => entry.authorId === "bob")?.toolCalls).toBeUndefined();
 
 		const snapshot = engine.snapshot();
+		expect(snapshot.writerAttempts).toEqual(engine.writerAttempts);
 		const restored = createEngine(config(), new ScriptedRunner([]), snapshot);
-		expect(restored.notesHistory[0]?.toolCalls).toEqual([noteCall]);
-		expect(restored.reportHistory[0]?.toolCalls).toEqual([reportCall]);
-		expect(restored.reportHistory[1]?.toolCalls).toEqual([revisionCall]);
+		expect(restored.writerAttempts).toEqual(engine.writerAttempts);
 	});
 
 	test("writer report failure preserves notes and records no report history", async () => {
-		const runner = new ToolAwareRunner(
-			[
-				ok("ADA\n<QUORUM>TRUE</QUORUM>"),
-				ok("BOB\n<QUORUM>TRUE</QUORUM>"),
-				ok("NOTES"),
-				{ status: "error", error: "REPORT_DOWN" },
-			],
-			[
-				{
-					name: "read",
-					description: "Read",
-					parameters: { type: "object", properties: {} },
-					execute: async () => ({ content: "DATA" }),
-				},
-			],
-		);
+		const reportCall: ToolCallRecord = {
+			id: "report-failure-call",
+			name: "read",
+			input: { path: "report.md" },
+			output: "READ_BEFORE_FAILURE",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		const failedReportCall: ToolCallRecord = {
+			id: "report-failure-tool-error",
+			name: "read",
+			input: { path: "missing.md" },
+			error: "READ_FAILED",
+			startedAt: 3,
+			endedAt: 4,
+		};
+		const runner = new CallsThenResultRunner([
+			{ result: ok("ADA\n<QUORUM>TRUE</QUORUM>") },
+			{ result: ok("BOB\n<QUORUM>TRUE</QUORUM>") },
+			{ result: ok("NOTES") },
+			{
+				result: { status: "error", error: "REPORT_DOWN" },
+				calls: [reportCall, failedReportCall],
+			},
+		]);
 		const engine = createEngine(
 			config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read"] } }),
 			runner,
@@ -791,9 +848,21 @@ describe("DiscussionEngine", () => {
 		expect(engine.phase).toBe("stopped");
 		expect(engine.notes).toBe("NOTES");
 		expect(engine.notesHistory).toHaveLength(1);
+		expect(engine.notesHistory[0]?.toolCalls).toBeUndefined();
 		expect(engine.report).toBe("");
 		expect(engine.reportHistory).toEqual([]);
 		expect(engine.fileMutations).toEqual([]);
+		expect(engine.writerAttempts).toHaveLength(2);
+		expect(engine.writerAttempts[0]).toMatchObject({ task: "notes", status: "ok" });
+		expect(engine.writerAttempts[1]).toMatchObject({
+			task: "report",
+			round: 1,
+			version: 0,
+			status: "error",
+			toolCalls: [reportCall, failedReportCall],
+			error: "REPORT_DOWN",
+		});
+		expect(engine.writerAttempts[1]?.resultVersion).toBeUndefined();
 		const writerRequests = runner.requests.filter(
 			(request) => request.kind === "notes" || request.kind === "report",
 		);
@@ -801,15 +870,20 @@ describe("DiscussionEngine", () => {
 	});
 
 	test("writer notes failure preserves empty history and still drafts the report", async () => {
-		const runner = new ToolAwareRunner(
-			[
-				ok("ADA\n<QUORUM>TRUE</QUORUM>"),
-				ok("BOB\n<QUORUM>TRUE</QUORUM>"),
-				{ status: "error", error: "NOTES_DOWN" },
-				ok("REPORT"),
-			],
-			[],
-		);
+		const noteCall: ToolCallRecord = {
+			id: "notes-failure-call",
+			name: "read",
+			input: { path: "notes.md" },
+			output: "READ_BEFORE_FAILURE",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		const runner = new CallsThenResultRunner([
+			{ result: ok("ADA\n<QUORUM>TRUE</QUORUM>") },
+			{ result: ok("BOB\n<QUORUM>TRUE</QUORUM>") },
+			{ result: { status: "error", error: "NOTES_DOWN" }, calls: [noteCall] },
+			{ result: ok("REPORT") },
+		]);
 		const engine = createEngine(
 			config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read"] } }),
 			runner,
@@ -822,8 +896,36 @@ describe("DiscussionEngine", () => {
 
 		expect(engine.notes).toBe("");
 		expect(engine.notesHistory).toEqual([]);
+		expect(engine.writerAttempts[0]).toMatchObject({
+			task: "notes",
+			version: 0,
+			status: "error",
+			toolCalls: [noteCall],
+			error: "NOTES_DOWN",
+		});
+		expect(engine.writerAttempts[1]).toMatchObject({
+			task: "report",
+			version: 0,
+			resultVersion: 1,
+			status: "ok",
+		});
 		expect(engine.report).toBe("REPORT");
 		expect(engine.reportHistory).toHaveLength(1);
+		expect(engine.reportHistory[0]?.toolCalls).toBeUndefined();
+	});
+
+	test("does not journal aborted writer turns", async () => {
+		const runner = new ScriptedRunner([
+			ok("ADA\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB\n<QUORUM>TRUE</QUORUM>"),
+			{ status: "aborted" },
+		]);
+		const engine = createEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.writerAttempts).toEqual([]);
+		expect(engine.notesHistory).toEqual([]);
 	});
 
 	test("writer tools default to none and unavailable names are dropped", async () => {
@@ -861,6 +963,99 @@ describe("DiscussionEngine", () => {
 			expect(writerRequests).toHaveLength(2);
 			for (const request of writerRequests) expect(request.tools).toBeUndefined();
 		}
+	});
+
+	test("synthesizes writer attempts from legacy histories on restore", () => {
+		const raw: Record<string, unknown> = {
+			...createEngine(config(), new ScriptedRunner([])).snapshot(),
+			notesHistory: [{ round: 2, text: "NOTES", timestamp: 10 }],
+			reportHistory: [
+				{ version: 1, text: "R1", timestamp: 11 },
+				{ version: 2, text: "R2", timestamp: 12, after: "Ada" },
+			],
+		};
+		delete raw.writerAttempts;
+		const legacyState: PersistedSessionState = JSON.parse(JSON.stringify(raw));
+		const restored = createEngine(config(), new ScriptedRunner([]), legacyState);
+
+		expect(restored.writerAttempts).toHaveLength(3);
+		expect(restored.writerAttempts[0]).toMatchObject({
+			task: "notes",
+			round: 2,
+			version: 0,
+			status: "ok",
+			startedAt: 10,
+			endedAt: 10,
+		});
+		expect(restored.writerAttempts[1]).toMatchObject({
+			task: "report",
+			version: 0,
+			resultVersion: 1,
+			status: "ok",
+		});
+		expect(restored.writerAttempts[2]).toMatchObject({
+			task: "revision",
+			version: 1,
+			resultVersion: 2,
+			status: "ok",
+		});
+	});
+
+	test("caps the writer attempt journal to the newest entries", async () => {
+		const seeded: PersistedSessionState["writerAttempts"] = Array.from({ length: 200 }, (_, index) => ({
+			task: "notes",
+			round: index + 1,
+			version: 0,
+			status: "ok",
+			startedAt: index + 1,
+			endedAt: index + 1,
+		}));
+		const snapshot: PersistedSessionState = {
+			version: 1,
+			id: "writer-cap",
+			cwd: "/tmp/writer-cap",
+			savedAt: 1,
+			config: config(),
+			phase: "reporting",
+			round: 1,
+			messages: [message({ role: "user", authorId: null, authorName: "You", content: "TOPIC" })],
+			notes: "",
+			notesHistory: [],
+			report: "",
+			reportVersion: 0,
+			reportHistory: [],
+			writerAttempts: seeded,
+			currentIndex: 2,
+			reviewIndex: 0,
+			pass: 0,
+			approved: [],
+			pendingRevision: null,
+			pendingReportDraft: true,
+			quorumReached: true,
+			fileMutations: [],
+			momUsage: emptyUsage(),
+			runtime: {
+				ada: { quorum: true, approved: false, usage: emptyUsage() },
+				bob: { quorum: true, approved: false, usage: emptyUsage() },
+			},
+			startedAt: 1,
+			endedAt: null,
+		};
+		const engine = createEngine(config(), new ScriptedRunner([ok("REPORT")]), snapshot);
+		engine.subscribe((event) => {
+			if (event.type === "report") engine.stop();
+		});
+
+		await engine.resume();
+
+		expect(engine.writerAttempts).toHaveLength(200);
+		expect(engine.writerAttempts[0]?.startedAt).toBe(2);
+		expect(engine.writerAttempts.at(-1)).toMatchObject({
+			task: "report",
+			version: 0,
+			resultVersion: 1,
+			status: "ok",
+		});
 	});
 
 	test("interleaves revisions and requires a clean approval pass", async () => {
@@ -961,6 +1156,15 @@ describe("DiscussionEngine", () => {
 			),
 		).toBe(true);
 		expect(warnings.some((text) => text.includes("could not verify the report after Bob's approval"))).toBe(true);
+		expect(engine.writerAttempts.at(-1)).toMatchObject({
+			task: "revision",
+			round: 1,
+			version: 1,
+			status: "error",
+			error: "VERIFY_DOWN",
+		});
+		expect(engine.writerAttempts.at(-1)?.resultVersion).toBeUndefined();
+		expect(engine.reportHistory).toHaveLength(1);
 	});
 
 	test("a rejection-triggered revision failure stops the session", async () => {
@@ -980,6 +1184,14 @@ describe("DiscussionEngine", () => {
 		expect(engine.messages.some((entry) => entry.content.includes("failed to revise the report: REVISE_DOWN"))).toBe(
 			true,
 		);
+		expect(engine.writerAttempts.at(-1)).toMatchObject({
+			task: "revision",
+			version: 1,
+			status: "error",
+			error: "REVISE_DOWN",
+		});
+		expect(engine.reportVersion).toBe(1);
+		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1]);
 	});
 
 	test("resumes mid-revision without repeating the review", async () => {
@@ -1002,6 +1214,7 @@ describe("DiscussionEngine", () => {
 			report: "REPORT",
 			reportVersion: 1,
 			reportHistory: [{ version: 1, text: "REPORT", timestamp: 1 }],
+			writerAttempts: [],
 			currentIndex: 2,
 			reviewIndex: 1,
 			pass: 0,
@@ -1065,6 +1278,15 @@ describe("DiscussionEngine", () => {
 			true,
 		);
 		expect(warnings.some((text) => text.includes("Report pass cap"))).toBe(true);
+		expect(engine.writerAttempts.at(-1)).toMatchObject({
+			task: "revision",
+			round: 1,
+			version: 2,
+			status: "no-change",
+		});
+		expect(engine.writerAttempts.at(-1)?.resultVersion).toBeUndefined();
+		expect(engine.reportVersion).toBe(2);
+		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
 	});
 
 	test("treats CRLF and trailing whitespace differences as a no-op", async () => {
@@ -1960,6 +2182,7 @@ describe("DiscussionEngine", () => {
 			report: "REPORT",
 			reportVersion: 1,
 			reportHistory: [{ version: 1, text: "REPORT", timestamp: 1 }],
+			writerAttempts: [],
 			currentIndex: 2,
 			reviewIndex: 1,
 			pass: 0,

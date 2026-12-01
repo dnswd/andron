@@ -38,6 +38,7 @@ function session(overrides: Partial<PersistedSessionState> = {}): PersistedSessi
 		report: "",
 		reportVersion: 0,
 		reportHistory: [],
+		writerAttempts: [],
 		currentIndex: 0,
 		reviewIndex: 0,
 		pass: 0,
@@ -256,6 +257,62 @@ const REJECTION_SCENES: RejectionScene[] = [
 	{
 		name: "report history with non-string after",
 		damage: (raw) => { raw.reportHistory = [{ version: 1, text: "r", timestamp: 1, after: 5 }]; },
+	},
+	{ name: "non-array writer attempts", damage: (raw) => { raw.writerAttempts = {}; } },
+	{ name: "malformed writer attempt", damage: (raw) => { raw.writerAttempts = [null]; } },
+	{
+		name: "writer attempt with unknown task",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "minutes", round: 1, version: 0, status: "ok", startedAt: 1, endedAt: 2 },
+			];
+		},
+	},
+	{
+		name: "writer attempt with unknown status",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "notes", round: 1, version: 0, status: "failed", startedAt: 1, endedAt: 2 },
+			];
+		},
+	},
+	{
+		name: "writer attempt without times",
+		damage: (raw) => {
+			raw.writerAttempts = [{ task: "notes", round: 1, version: 0, status: "ok" }];
+		},
+	},
+	{
+		name: "writer attempt with non-number result version",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "report", round: 1, version: 0, resultVersion: "1", status: "ok", startedAt: 1, endedAt: 2 },
+			];
+		},
+	},
+	{
+		name: "writer attempt with non-string error",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "report", round: 1, version: 0, status: "error", startedAt: 1, endedAt: 2, error: 5 },
+			];
+		},
+	},
+	{
+		name: "writer attempt with non-array tool calls",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "notes", round: 1, version: 0, status: "ok", startedAt: 1, endedAt: 2, toolCalls: {} },
+			];
+		},
+	},
+	{
+		name: "writer attempt with malformed tool call",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "notes", round: 1, version: 0, status: "ok", startedAt: 1, endedAt: 2, toolCalls: [null] },
+			];
+		},
 	},
 	{ name: "non-object runtime", damage: (raw) => { raw.runtime = []; } },
 	{ name: "malformed runtime entry", damage: (raw) => { raw.runtime = { ada: null }; } },
@@ -603,6 +660,40 @@ describe("session store", () => {
 					],
 				},
 			],
+			writerAttempts: [
+				{
+					task: "notes",
+					round: 1,
+					version: 0,
+					status: "ok",
+					startedAt: 3,
+					endedAt: 4,
+					toolCalls: [
+						{ id: "attempt-note", name: "read", input: { path: "n.md" }, output: "N", startedAt: 3, endedAt: 4 },
+					],
+				},
+				{
+					task: "report",
+					round: 1,
+					version: 0,
+					resultVersion: 1,
+					status: "ok",
+					startedAt: 4,
+					endedAt: 5,
+				},
+				{
+					task: "revision",
+					round: 1,
+					version: 1,
+					resultVersion: 2,
+					status: "ok",
+					startedAt: 5,
+					endedAt: 6,
+					toolCalls: [
+						{ id: "attempt-report", name: "read", input: { path: "r.md" }, output: "R", startedAt: 5, endedAt: 6 },
+					],
+				},
+			],
 			currentIndex: 1,
 			reviewIndex: 2,
 			pass: 1,
@@ -654,6 +745,9 @@ describe("session store", () => {
 		expect(engine.config.mom?.tools).toEqual(["read", "bash"]);
 		expect(engine.notesHistory[0]?.toolCalls?.[0]?.id).toBe("note-tool");
 		expect(engine.reportHistory[1]?.toolCalls?.[0]?.id).toBe("report-tool");
+		expect(engine.writerAttempts).toHaveLength(3);
+		expect(engine.writerAttempts[0]?.toolCalls?.[0]?.id).toBe("attempt-note");
+		expect(engine.writerAttempts[2]).toMatchObject({ task: "revision", version: 1, resultVersion: 2, status: "ok" });
 		expect([...engine.approved]).toEqual(["ada"]);
 		expect(engine.runtime.get("ada")?.usage.total).toBe(3);
 		expect(engine.runtime.get("ada")?.error).toBe("warn");
@@ -678,15 +772,31 @@ describe("session store", () => {
 			additions: 1,
 			deletions: 0,
 		}));
+		const attempts: PersistedSessionState["writerAttempts"] = Array.from({ length: 205 }, (_, index) => ({
+			task: "notes",
+			round: index + 1,
+			version: 0,
+			status: "ok",
+			startedAt: index,
+			endedAt: index,
+		}));
 		await writeFile(join(folder, "capped.json"), JSON.stringify(session({ id: "capped", fileMutations: mutations })));
+		await writeFile(
+			join(folder, "writer-capped.json"),
+			JSON.stringify(session({ id: "writer-capped", writerAttempts: attempts })),
+		);
 
 		const listed = await store.list("/tmp/project-a");
 		const legacyState = listed.find((entry) => entry.id === "legacy");
 		const capped = listed.find((entry) => entry.id === "capped");
+		const writerCapped = listed.find((entry) => entry.id === "writer-capped");
 		expect(legacyState?.fileMutations).toEqual([]);
 		expect(capped?.fileMutations).toHaveLength(200);
 		expect(capped?.fileMutations[0]?.path).toBe("src/file-5.ts");
 		expect(capped?.fileMutations.at(-1)?.path).toBe("src/file-204.ts");
+		expect(writerCapped?.writerAttempts).toHaveLength(200);
+		expect(writerCapped?.writerAttempts[0]?.startedAt).toBe(5);
+		expect(writerCapped?.writerAttempts.at(-1)?.startedAt).toBe(204);
 	});
 
 	test("sanitizes writer tools and writer tool-call history", async () => {
@@ -712,6 +822,7 @@ describe("session store", () => {
 			notesHistory: [{ round: 1, text: "n", timestamp: 1, toolCalls: [toolCall] }],
 			reportHistory: [{ version: 1, text: "r", timestamp: 2, toolCalls: [toolCall] }],
 		};
+		delete raw.writerAttempts;
 		await writeFile(join(folder, "writer.json"), JSON.stringify(raw));
 		const legacy: Record<string, unknown> = {
 			...session({ id: "legacy" }),
@@ -722,6 +833,7 @@ describe("session store", () => {
 			notesHistory: [{ round: 1, text: "n" }],
 			reportHistory: [{ version: 1, text: "r", timestamp: 1 }],
 		};
+		delete legacy.writerAttempts;
 		await writeFile(join(folder, "legacy.json"), JSON.stringify(legacy));
 
 		const listed = await store.list("/tmp/project-a");
@@ -730,9 +842,29 @@ describe("session store", () => {
 		expect(writer?.config.mom?.tools).toEqual(["read", "bash"]);
 		expect(writer?.notesHistory[0]?.toolCalls?.[0]?.id).toBe("writer-tool");
 		expect(writer?.reportHistory[0]?.toolCalls?.[0]?.id).toBe("writer-tool");
+		expect(writer?.writerAttempts).toHaveLength(2);
+		expect(writer?.writerAttempts[0]).toMatchObject({
+			task: "notes",
+			round: 1,
+			version: 0,
+			status: "ok",
+			toolCalls: [toolCall],
+		});
+		expect(writer?.writerAttempts[1]).toMatchObject({
+			task: "report",
+			round: 0,
+			version: 0,
+			resultVersion: 1,
+			status: "ok",
+			toolCalls: [toolCall],
+		});
 		expect(old?.config.mom).not.toHaveProperty("tools");
 		expect(old?.notesHistory[0]).not.toHaveProperty("toolCalls");
 		expect(old?.reportHistory[0]).not.toHaveProperty("toolCalls");
+		expect(old?.writerAttempts).toHaveLength(2);
+		expect(old?.writerAttempts[0]).toMatchObject({ task: "notes", round: 1, status: "ok" });
+		expect(old?.writerAttempts[1]).toMatchObject({ task: "report", resultVersion: 1, status: "ok" });
+		expect(old?.writerAttempts[0]?.toolCalls).toBeUndefined();
 	});
 
 	test("fresh engines keep injected identity and separate folder paths", async () => {

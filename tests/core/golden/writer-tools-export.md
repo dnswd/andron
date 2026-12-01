@@ -7,7 +7,7 @@
 
 ## Participants
 - Ada — p/m (thinking: high) — usage: 0 turns · 0 tokens · — — tools: none
-- Minutes — p/m (Minutes writer) — usage: 0 turns · 0 tokens · — — tools: read
+- Minutes — p/m (Minutes writer) — usage: 0 turns · 0 tokens · — — tools: read, grep
 
 ## Transcript
 
@@ -31,9 +31,9 @@ MINUTES
 
 FINAL_REPORT
 
-## Writer tools
+## Writer attempts
 
-### Notes · round 1
+### Notes · round 1 · ok
 
 - `read` · ok · 1ms · args: `{"path":"notes.md"}`
 
@@ -43,7 +43,7 @@ FINAL_REPORT
 NOTE_OUTPUT
 ```
 
-### Report v1
+### Report v1 · ok
 
 - `grep` · ok · 1ms · args: `{"pattern":"TODO"}`
 
@@ -51,4 +51,21 @@ NOTE_OUTPUT
 
 ```text
 REPORT_OUTPUT
+```
+
+### Revision v1 · no-change
+
+
+### Revision v1 · error
+
+- error: VERIFY_DOWN
+
+### Revision v1 → v2 · ok
+
+- `read` · ok · 1ms · args: `{"path":"revision.md"}`
+
+  output:
+
+```text
+REVISION_OUTPUT
 ```

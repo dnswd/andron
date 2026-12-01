@@ -501,6 +501,7 @@ export class DiscussionScreen implements Component {
 			report: engine.report,
 			notesHistory: engine.notesHistory,
 			reportHistory: engine.reportHistory,
+			writerAttempts: engine.writerAttempts,
 			fileMutations: engine.fileMutations,
 			runtime: engine.runtime,
 			momUsage: engine.momUsage,
@@ -964,7 +965,13 @@ export class DiscussionScreen implements Component {
 					.map((call) => `${call.id}:${call.endedAt ?? "running"}:${call.output?.length ?? 0}:${call.error?.length ?? 0}`)
 					.join(",")
 			: "";
-		const key = `${speakerKey}:${width}:${engine.messages.length}:${engine.notesHistory.length}:${engine.reportHistory.length}:${liveHere ? engine.partialThinking.length : -1}:${liveHere ? engine.partial.length : -1}:${liveTools}`;
+		const attemptsKey = engine.writerAttempts
+			.map(
+				(attempt) =>
+					`${attempt.task}:${attempt.round}:${attempt.version}:${attempt.resultVersion ?? ""}:${attempt.status}:${attempt.endedAt}:${attempt.toolCalls?.length ?? 0}:${attempt.error?.length ?? 0}`,
+			)
+			.join(",");
+		const key = `${speakerKey}:${width}:${engine.messages.length}:${engine.notesHistory.length}:${engine.reportHistory.length}:${attemptsKey}:${liveHere ? engine.partialThinking.length : -1}:${liveHere ? engine.partial.length : -1}:${liveTools}`;
 		if (!this.#thoughtsCache || this.#thoughtsCache.key !== key) {
 			const lines = isMom ? momLogLines(engine, width) : participantLogLines(engine, participant!, width);
 			if (liveHere) lines.push(...liveLogLines(engine, width));

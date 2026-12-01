@@ -196,50 +196,113 @@ describe("session export", () => {
 		expect(markdown).toContain("— tools: read, grep");
 	});
 
-	test("matches the writer tools export golden", async () => {
+	test("matches the writer attempts export golden", async () => {
+		const noteCall = {
+			id: "writer-note",
+			name: "read",
+			input: { path: "notes.md" },
+			output: "NOTE_OUTPUT",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		const reportCall = {
+			id: "writer-report",
+			name: "grep",
+			input: { pattern: "TODO" },
+			output: "REPORT_OUTPUT",
+			startedAt: 3,
+			endedAt: 4,
+		};
+		const revisionCall = {
+			id: "writer-revision",
+			name: "read",
+			input: { path: "revision.md" },
+			output: "REVISION_OUTPUT",
+			startedAt: 9,
+			endedAt: 10,
+		};
 		const markdown = buildSessionMarkdown({
 			...input,
 			config: {
 				...input.config,
-				mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read"] },
+				mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read", "grep"] },
 			},
+			writerAttempts: [
+				{ task: "notes", round: 1, version: 0, status: "ok", startedAt: 1, endedAt: 2, toolCalls: [noteCall] },
+				{
+					task: "report",
+					round: 1,
+					version: 0,
+					resultVersion: 1,
+					status: "ok",
+					startedAt: 3,
+					endedAt: 4,
+					toolCalls: [reportCall],
+				},
+				{ task: "revision", round: 1, version: 1, status: "no-change", startedAt: 5, endedAt: 6 },
+				{
+					task: "revision",
+					round: 1,
+					version: 1,
+					status: "error",
+					startedAt: 7,
+					endedAt: 8,
+					error: "VERIFY_DOWN",
+				},
+				{
+					task: "revision",
+					round: 1,
+					version: 1,
+					resultVersion: 2,
+					status: "ok",
+					startedAt: 9,
+					endedAt: 10,
+					toolCalls: [revisionCall],
+				},
+			],
+		});
+
+		expect(markdown).toContain("## Writer attempts");
+		expect(markdown).toContain("### Notes · round 1 · ok");
+		expect(markdown).toContain("### Report v1 · ok");
+		expect(markdown).toContain("### Revision v1 · no-change");
+		expect(markdown).toContain("### Revision v1 · error");
+		expect(markdown).toContain("- error: VERIFY_DOWN");
+		expect(markdown).toContain("### Revision v1 → v2 · ok");
+		expect(markdown).not.toContain("### Revision v1 → v1");
+		await checkGolden("writer-tools-export.md", markdown);
+	});
+
+	test("synthesizes writer attempts for legacy export histories", () => {
+		const markdown = buildSessionMarkdown({
+			...input,
 			notesHistory: [
 				{
 					round: 1,
-					text: "NOTES_ONE",
+					text: "LEGACY_NOTES",
 					timestamp: 10,
 					toolCalls: [
-						{
-							id: "writer-note",
-							name: "read",
-							input: { path: "notes.md" },
-							output: "NOTE_OUTPUT",
-							startedAt: 1,
-							endedAt: 2,
-						},
+						{ id: "legacy-note", name: "read", input: { path: "n.md" }, output: "N", startedAt: 9, endedAt: 10 },
 					],
 				},
 			],
 			reportHistory: [
 				{
 					version: 1,
-					text: "REPORT_ONE",
+					text: "LEGACY_REPORT",
 					timestamp: 20,
 					toolCalls: [
-						{
-							id: "writer-report",
-							name: "grep",
-							input: { pattern: "TODO" },
-							output: "REPORT_OUTPUT",
-							startedAt: 3,
-							endedAt: 4,
-						},
+						{ id: "legacy-report", name: "read", input: { path: "r.md" }, output: "R", startedAt: 19, endedAt: 20 },
 					],
 				},
 			],
 		});
 
-		await checkGolden("writer-tools-export.md", markdown);
+		expect(markdown).toContain("## Writer attempts");
+		expect(markdown).toContain("### Notes · round 1 · ok");
+		expect(markdown).toContain("### Report v1 · ok");
+		expect(markdown).toContain("n.md");
+		expect(markdown).toContain("r.md");
 	});
 
 	test("includes grouped file history with agents and last change", () => {

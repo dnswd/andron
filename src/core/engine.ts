@@ -12,7 +12,9 @@ import {
 	revisionPrompt,
 } from "./prompts.ts";
 import {
+	MAX_WRITER_ATTEMPTS,
 	emptyUsage,
+	synthesizeWriterAttempts,
 	type MessageKind,
 	type ModelUsage,
 	type MomConfig,
@@ -27,6 +29,7 @@ import {
 	type TranscriptMessage,
 	type TurnKind,
 	type UsageTotals,
+	type WriterAttempt,
 } from "./types.ts";
 
 export type EngineEvent =
@@ -71,7 +74,7 @@ interface TurnSpec {
 type TurnOutcome =
 	| { status: "ok"; text: string; thinking: string; usage: ModelUsage; toolCalls?: ToolCallRecord[] }
 	| { status: "aborted" }
-	| { status: "error"; error: string };
+	| { status: "error"; error: string; toolCalls?: ToolCallRecord[] };
 
 /** Compare reports without treating CRLF or trailing whitespace as changes. */
 function normalizeReportText(text: string): string {
@@ -116,6 +119,8 @@ export class DiscussionEngine {
 	readonly approved = new Set<string>();
 	readonly notesHistory: Array<{ round: number; text: string; timestamp?: number; toolCalls?: ToolCallRecord[] }> = [];
 	readonly reportHistory: ReportVersion[] = [];
+	/** Committed writer turns, oldest first and bounded. */
+	readonly writerAttempts: WriterAttempt[] = [];
 	/** Successful participant file mutations, oldest first and bounded. */
 	readonly fileMutations: FileMutation[] = [];
 
@@ -191,6 +196,11 @@ export class DiscussionEngine {
 		this.report = state.report;
 		this.reportVersion = state.reportVersion;
 		this.reportHistory.push(...(state.reportHistory ?? []));
+		this.writerAttempts.push(
+			...(
+				state.writerAttempts ?? synthesizeWriterAttempts(state.notesHistory, state.reportHistory, state.round)
+			).slice(-MAX_WRITER_ATTEMPTS),
+		);
 		this.#currentIndex = state.currentIndex;
 		this.#reviewIndex = state.reviewIndex;
 		this.#pass = state.pass;
@@ -258,6 +268,7 @@ export class DiscussionEngine {
 			report: this.report,
 			reportVersion: this.reportVersion,
 			reportHistory: this.reportHistory.slice(),
+			writerAttempts: this.writerAttempts.slice(),
 			currentIndex: this.#currentIndex,
 			reviewIndex: this.#reviewIndex,
 			pass: this.#pass,
@@ -550,6 +561,7 @@ export class DiscussionEngine {
 		if (!mom) throw new Error("No Minutes writer configured");
 		const round = Math.max(1, this.round);
 		const pair = notesPrompt(mom.name, this.messages, this.#topicText(), this.notes, round, mom.systemPrompt);
+		const startedAt = Date.now();
 		const outcome = await this.#runTurn({
 			participantId: "mom",
 			kind: "notes",
@@ -560,16 +572,35 @@ export class DiscussionEngine {
 			maxTokens: this.config.settings.maxOutputTokens,
 			tools: this.#toolsFor(mom),
 		});
+		const endedAt = Date.now();
 		if (outcome.status === "aborted") return "aborted";
 		if (outcome.status === "error") {
+			this.#recordWriterAttempt({
+				task: "notes",
+				round,
+				version: 0,
+				status: "error",
+				startedAt,
+				endedAt,
+				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
+				error: outcome.error,
+			});
 			this.#notice("warning", `${mom.name} could not update notes: ${outcome.error}`);
 		} else {
+			this.#recordWriterAttempt({
+				task: "notes",
+				round,
+				version: 0,
+				status: "ok",
+				startedAt,
+				endedAt,
+				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
+			});
 			this.notes = outcome.text;
 			this.notesHistory.push({
 				round,
 				text: outcome.text,
 				timestamp: Date.now(),
-				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
 			});
 			this.#consecutiveErrors = 0;
 			this.#accumulate(this.momUsage, outcome.usage);
@@ -603,6 +634,7 @@ export class DiscussionEngine {
 		const mom = this.config.mom;
 		if (!mom) throw new Error("No Minutes writer configured");
 		const pair = reportDraftPrompt(mom.name, this.messages, this.#topicText(), this.notes, this.#quorumReached, mom.systemPrompt);
+		const startedAt = Date.now();
 		const outcome = await this.#runTurn({
 			participantId: "mom",
 			kind: "report",
@@ -613,8 +645,31 @@ export class DiscussionEngine {
 			maxTokens: Math.max(this.config.settings.maxOutputTokens, 8192),
 			tools: this.#toolsFor(mom),
 		});
+		const endedAt = Date.now();
 		if (outcome.status === "aborted") return "aborted";
-		if (outcome.status === "error") throw new Error(`Minutes writer failed to draft the report: ${outcome.error}`);
+		if (outcome.status === "error") {
+			this.#recordWriterAttempt({
+				task: "report",
+				round: Math.max(1, this.round),
+				version: 0,
+				status: "error",
+				startedAt,
+				endedAt,
+				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
+				error: outcome.error,
+			});
+			throw new Error(`Minutes writer failed to draft the report: ${outcome.error}`);
+		}
+		this.#recordWriterAttempt({
+			task: "report",
+			round: Math.max(1, this.round),
+			version: 0,
+			resultVersion: 1,
+			status: "ok",
+			startedAt,
+			endedAt,
+			...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
+		});
 		this.report = outcome.text;
 		this.reportVersion = 1;
 		this.#accumulate(this.momUsage, outcome.usage);
@@ -622,7 +677,6 @@ export class DiscussionEngine {
 			version: 1,
 			text: outcome.text,
 			timestamp: Date.now(),
-			...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
 		});
 		this.#pendingReportDraft = false;
 		this.#reviewIndex = 0;
@@ -737,6 +791,8 @@ export class DiscussionEngine {
 		const pending = this.#pendingRevision;
 		const mom = this.config.mom;
 		if (!pending || !mom) return "ok";
+		const version = this.reportVersion;
+		const startedAt = Date.now();
 		const pair = pending.approved
 			? approvalRevisionPrompt(
 					mom.name,
@@ -767,8 +823,19 @@ export class DiscussionEngine {
 			maxTokens: Math.max(this.config.settings.maxOutputTokens, 8192),
 			tools: this.#toolsFor(mom),
 		});
+		const endedAt = Date.now();
 		if (outcome.status === "aborted") return "aborted";
 		if (outcome.status === "error") {
+			this.#recordWriterAttempt({
+				task: "revision",
+				round: Math.max(1, this.round),
+				version,
+				status: "error",
+				startedAt,
+				endedAt,
+				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
+				error: outcome.error,
+			});
 			if (!pending.approved) throw new Error(`Minutes writer failed to revise the report: ${outcome.error}`);
 			this.#pendingRevision = null;
 			this.#reviewIndex = pending.reviewerIndex + 1;
@@ -794,12 +861,21 @@ export class DiscussionEngine {
 			const previous = this.report;
 			this.report = outcome.text;
 			this.reportVersion++;
+			this.#recordWriterAttempt({
+				task: "revision",
+				round: Math.max(1, this.round),
+				version,
+				resultVersion: this.reportVersion,
+				status: "ok",
+				startedAt,
+				endedAt,
+				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
+			});
 			this.reportHistory.push({
 				version: this.reportVersion,
 				text: outcome.text,
 				timestamp: Date.now(),
 				after: pending.reviewerName,
-				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
 			});
 			this.approved.clear();
 			for (const runtime of this.runtime.values()) runtime.approved = false;
@@ -817,6 +893,15 @@ export class DiscussionEngine {
 				this.#notice("info", "Writer changed the draft after an approval; approvals reset.");
 			}
 		} else {
+			this.#recordWriterAttempt({
+				task: "revision",
+				round: Math.max(1, this.round),
+				version,
+				status: "no-change",
+				startedAt,
+				endedAt,
+				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
+			});
 			this.#pushMessage({
 				role: "mom",
 				authorId: "mom",
@@ -869,6 +954,13 @@ export class DiscussionEngine {
 		target.turns++;
 	}
 
+	#recordWriterAttempt(attempt: WriterAttempt): void {
+		this.writerAttempts.push(attempt);
+		if (this.writerAttempts.length > MAX_WRITER_ATTEMPTS) {
+			this.writerAttempts.splice(0, this.writerAttempts.length - MAX_WRITER_ATTEMPTS);
+		}
+	}
+
 	#recordFileMutations(agentId: string, call: ToolCallRecord): void {
 		if (call.error !== undefined || call.name === "shell" || !call.mutations?.length) return;
 		for (const mutation of call.mutations) {
@@ -897,9 +989,11 @@ export class DiscussionEngine {
 		if (runtime) runtime.status = "thinking";
 		this.#emit({ type: "turn_start", participantId: spec.participantId, kind: spec.kind });
 		const recordedToolCalls = new Set<string>();
-		const recordToolMutations = (call: ToolCallRecord) => {
+		const turnToolCalls: ToolCallRecord[] = [];
+		const recordToolCalls = (call: ToolCallRecord) => {
 			if (recordedToolCalls.has(call.id)) return;
 			recordedToolCalls.add(call.id);
+			turnToolCalls.push({ ...call });
 			if (spec.kind === "discussion" || spec.kind === "review") {
 				this.#recordFileMutations(spec.participantId, call);
 			}
@@ -932,7 +1026,7 @@ export class DiscussionEngine {
 					const index = this.liveToolCalls.findIndex((entry) => entry.id === snapshot.id);
 					if (index >= 0) this.liveToolCalls[index] = snapshot;
 					else this.liveToolCalls.push(snapshot);
-					recordToolMutations(call);
+					recordToolCalls(call);
 					this.#emit({ type: "tool_end", call: { ...snapshot } });
 				},
 				onDelta: (delta) => {
@@ -946,18 +1040,29 @@ export class DiscussionEngine {
 				},
 			});
 			if (controller.signal.aborted) return { status: "aborted" };
-			if (result.status !== "ok") return result;
-			for (const call of result.toolCalls ?? []) recordToolMutations(call);
+			if (result.status === "aborted") return result;
+			if (result.status === "error") {
+				return {
+					status: "error",
+					error: result.error,
+					...(turnToolCalls.length ? { toolCalls: [...turnToolCalls] } : {}),
+				};
+			}
+			for (const call of result.toolCalls ?? []) recordToolCalls(call);
 			return {
 				status: "ok",
 				text: result.text,
 				thinking: result.thinking,
 				usage: result.usage,
-				...(result.toolCalls?.length ? { toolCalls: result.toolCalls } : {}),
+				...(turnToolCalls.length ? { toolCalls: [...turnToolCalls] } : {}),
 			};
 		} catch (error) {
 			if (controller.signal.aborted) return { status: "aborted" };
-			return { status: "error", error: error instanceof Error ? error.message : String(error) };
+			return {
+				status: "error",
+				error: error instanceof Error ? error.message : String(error),
+				...(turnToolCalls.length ? { toolCalls: [...turnToolCalls] } : {}),
+			};
 		} finally {
 			this.#activeAbort = null;
 			this.current = null;

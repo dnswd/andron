@@ -41,6 +41,7 @@ function state(overrides: Partial<PersistedSessionState> = {}): PersistedSession
 		report: "",
 		reportVersion: 0,
 		reportHistory: [],
+		writerAttempts: [],
 		currentIndex: 0,
 		reviewIndex: 0,
 		pass: 0,

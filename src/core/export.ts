@@ -2,11 +2,13 @@ import { toolDurationLabel, toolInputDetail, toolOutputPreview, toolStatus } fro
 import type { FileMutation, ToolCallRecord } from "./tools.ts";
 import {
 	MESSAGE_KIND_LABELS,
+	synthesizeWriterAttempts,
 	type Phase,
 	type ReportVersion,
 	type SessionConfig,
 	type TranscriptMessage,
 	type UsageTotals,
+	type WriterAttempt,
 } from "./types.ts";
 
 export interface SessionExport {
@@ -20,6 +22,7 @@ export interface SessionExport {
 	report: string;
 	notesHistory?: readonly { round: number; text: string; timestamp?: number; toolCalls?: ToolCallRecord[] }[];
 	reportHistory?: readonly ReportVersion[];
+	writerAttempts?: readonly WriterAttempt[];
 	fileMutations?: readonly FileMutation[];
 	runtime?: ReadonlyMap<string, { quorum: boolean | null; approved: boolean; usage?: UsageTotals }>;
 	momUsage?: UsageTotals;
@@ -60,6 +63,13 @@ function toolCallLines(call: ToolCallRecord): string[] {
 		lines.push("", `  ${call.error ? "error" : "output"}:`, "", "```text", toolOutputPreview(body, 6, 800), "```");
 	}
 	return lines;
+}
+
+function writerAttemptLabel(attempt: WriterAttempt): string {
+	if (attempt.task === "notes") return `Notes · round ${attempt.round} · ${attempt.status}`;
+	if (attempt.task === "report") return `Report v${attempt.resultVersion ?? 1} · ${attempt.status}`;
+	const result = attempt.resultVersion === undefined ? "" : ` → v${attempt.resultVersion}`;
+	return `Revision v${attempt.version}${result} · ${attempt.status}`;
 }
 
 /** User-facing Markdown export. Reasoning is included only in this artifact. */
@@ -145,26 +155,15 @@ export function buildSessionMarkdown(input: SessionExport): string {
 	if (input.report) {
 		lines.push("", `## Final Report (v${input.reportVersion})`, "", input.report);
 	}
-	const writerEntries: Array<{ at: number; label: string; toolCalls: ToolCallRecord[] }> = [];
-	for (const note of input.notesHistory ?? []) {
-		if (note.toolCalls?.length) {
-			writerEntries.push({ at: note.timestamp ?? 0, label: `Notes · round ${note.round}`, toolCalls: note.toolCalls });
-		}
-	}
-	for (const report of input.reportHistory ?? []) {
-		if (report.toolCalls?.length) {
-			writerEntries.push({
-				at: report.timestamp,
-				label: `Report v${report.version}${report.after ? ` · after ${report.after}` : ""}`,
-				toolCalls: report.toolCalls,
-			});
-		}
-	}
-	if (writerEntries.length > 0) {
-		lines.push("", "## Writer tools");
-		for (const entry of writerEntries.sort((left, right) => left.at - right.at)) {
-			lines.push("", `### ${entry.label}`, "");
-			for (const call of entry.toolCalls) lines.push(...toolCallLines(call));
+	const attempts =
+		input.writerAttempts ??
+		synthesizeWriterAttempts(input.notesHistory ?? [], input.reportHistory ?? [], input.round);
+	if (attempts.length > 0) {
+		lines.push("", "## Writer attempts");
+		for (const attempt of attempts) {
+			lines.push("", `### ${writerAttemptLabel(attempt)}`, "");
+			if (attempt.error) lines.push(`- error: ${attempt.error}`);
+			for (const call of attempt.toolCalls ?? []) lines.push(...toolCallLines(call));
 		}
 	}
 	return `${lines.join("\n")}\n`;
