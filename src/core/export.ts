@@ -67,7 +67,10 @@ function toolCallLines(call: ToolCallRecord): string[] {
 
 function writerAttemptLabel(attempt: WriterAttempt): string {
 	if (attempt.task === "notes") return `Notes · round ${attempt.round} · ${attempt.status}`;
-	if (attempt.task === "report") return `Report v${attempt.resultVersion ?? 1} · ${attempt.status}`;
+	if (attempt.task === "report") {
+		const version = attempt.status === "ok" && attempt.resultVersion !== undefined ? ` v${attempt.resultVersion}` : "";
+		return `Report${version} · ${attempt.status}`;
+	}
 	const result = attempt.resultVersion === undefined ? "" : ` → v${attempt.resultVersion}`;
 	return `Revision v${attempt.version}${result} · ${attempt.status}`;
 }

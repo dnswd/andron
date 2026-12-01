@@ -69,3 +69,7 @@ REPORT_OUTPUT
 ```text
 REVISION_OUTPUT
 ```
+
+### Report · error
+
+- error: DRAFT_DOWN

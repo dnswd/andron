@@ -17,8 +17,8 @@
 ✻ revision v1 · error
   VERIFY_DOWN
 
-
-
+✻ report · error
+  DRAFT_DOWN
 
 esc back · ←→ switch speaker · ↑↓/pg scroll
 <<<END>>>

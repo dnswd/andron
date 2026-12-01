@@ -316,6 +316,18 @@ function sanitizeWriterAttempts(value: unknown): WriterAttempt[] | null {
 			return null;
 		}
 		if (resultVersion !== undefined && !isFiniteNumber(resultVersion)) return null;
+		// Cross-field rules keep the journal renderable: versions exist only where a
+		// successful turn produced one, and revision results must advance the source.
+		if (task === "notes" && resultVersion !== undefined) return null;
+		if (task === "report" && resultVersion !== undefined && (status !== "ok" || resultVersion !== 1)) return null;
+		if (task === "revision") {
+			if (status === "ok") {
+				if (!isFiniteNumber(resultVersion) || resultVersion <= version) return null;
+			} else if (resultVersion !== undefined) {
+				return null;
+			}
+		}
+		if ((status === "no-change" || status === "error") && resultVersion !== undefined) return null;
 		if (error !== undefined && typeof error !== "string") return null;
 		let toolCalls: ToolCallRecord[] | undefined;
 		if (entry.toolCalls !== undefined) {

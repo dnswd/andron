@@ -314,6 +314,60 @@ const REJECTION_SCENES: RejectionScene[] = [
 			];
 		},
 	},
+	{
+		name: "notes attempt with a result version",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "notes", round: 1, version: 0, resultVersion: 1, status: "ok", startedAt: 1, endedAt: 2 },
+			];
+		},
+	},
+	{
+		name: "failed report attempt with a result version",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "report", round: 1, version: 0, resultVersion: 1, status: "error", startedAt: 1, endedAt: 2 },
+			];
+		},
+	},
+	{
+		name: "report attempt with a non-one result version",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "report", round: 1, version: 0, resultVersion: 2, status: "ok", startedAt: 1, endedAt: 2 },
+			];
+		},
+	},
+	{
+		name: "revision success without a result version",
+		damage: (raw) => {
+			raw.writerAttempts = [{ task: "revision", round: 1, version: 1, status: "ok", startedAt: 1, endedAt: 2 }];
+		},
+	},
+	{
+		name: "revision success that does not advance the version",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "revision", round: 1, version: 1, resultVersion: 1, status: "ok", startedAt: 1, endedAt: 2 },
+			];
+		},
+	},
+	{
+		name: "no-change revision with a result version",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "revision", round: 1, version: 1, resultVersion: 2, status: "no-change", startedAt: 1, endedAt: 2 },
+			];
+		},
+	},
+	{
+		name: "failed revision with a result version",
+		damage: (raw) => {
+			raw.writerAttempts = [
+				{ task: "revision", round: 1, version: 1, resultVersion: 2, status: "error", startedAt: 1, endedAt: 2 },
+			];
+		},
+	},
 	{ name: "non-object runtime", damage: (raw) => { raw.runtime = []; } },
 	{ name: "malformed runtime entry", damage: (raw) => { raw.runtime = { ada: null }; } },
 	{
@@ -865,6 +919,34 @@ describe("session store", () => {
 		expect(old?.writerAttempts[0]).toMatchObject({ task: "notes", round: 1, status: "ok" });
 		expect(old?.writerAttempts[1]).toMatchObject({ task: "report", resultVersion: 1, status: "ok" });
 		expect(old?.writerAttempts[0]?.toolCalls).toBeUndefined();
+	});
+
+	test("accepts failure and no-change attempts without result versions", async () => {
+		const home = await tempHome();
+		const store = createSessionStore(home);
+		store.save(session({ id: "anchor" }));
+		await store.flush();
+		const folder = await sessionFolder(home);
+		const raw: Record<string, unknown> = {
+			...session({ id: "failures" }),
+			writerAttempts: [
+				{ task: "notes", round: 1, version: 0, status: "error", startedAt: 1, endedAt: 2, error: "NOTES_DOWN" },
+				{ task: "report", round: 1, version: 0, status: "error", startedAt: 3, endedAt: 4, error: "REPORT_DOWN" },
+				{ task: "revision", round: 1, version: 1, status: "no-change", startedAt: 5, endedAt: 6 },
+				{ task: "revision", round: 1, version: 1, status: "error", startedAt: 7, endedAt: 8, error: "REVISE_DOWN" },
+			],
+		};
+		await writeFile(join(folder, "failures.json"), JSON.stringify(raw));
+
+		const listed = await store.list("/tmp/project-a");
+		const restored = listed.find((entry) => entry.id === "failures");
+		expect(restored?.writerAttempts.map((attempt) => `${attempt.task}:${attempt.status}`)).toEqual([
+			"notes:error",
+			"report:error",
+			"revision:no-change",
+			"revision:error",
+		]);
+		expect(restored?.writerAttempts.every((attempt) => attempt.resultVersion === undefined)).toBe(true);
 	});
 
 	test("fresh engines keep injected identity and separate folder paths", async () => {

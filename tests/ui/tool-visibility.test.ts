@@ -285,6 +285,15 @@ describe("tool visibility", () => {
 				endedAt: T0 + 4_100,
 				error: "VERIFY_DOWN",
 			},
+			{
+				task: "report",
+				round: 1,
+				version: 0,
+				status: "error",
+				startedAt: T0 + 5_000,
+				endedAt: T0 + 5_100,
+				error: "DRAFT_DOWN",
+			},
 		);
 		engine.current = { participantId: "mom", kind: "notes" };
 		const { screen } = makeFixture(engine);
@@ -298,7 +307,10 @@ describe("tool visibility", () => {
 		expect(text).toContain("report v1 · ok");
 		expect(text).toContain("revision v1 · no-change");
 		expect(text).toContain("revision v1 · error");
+		expect(text).toContain("report · error");
+		expect(text).not.toContain("report v1 · error");
 		expect(text).toContain("VERIFY_DOWN");
+		expect(text).toContain("DRAFT_DOWN");
 		expect(text).toContain("NOTE_TOOL_OUTPUT");
 		expect(text).toContain("REPORT_TOOL_OUTPUT");
 		expect(text).toContain("notes.md");
@@ -342,6 +354,19 @@ describe("tool visibility", () => {
 		const refreshed = plain(screen.render(WIDTH));
 		expect(refreshed).toContain("revision v1 · no-change");
 		expect(refreshed).not.toContain("notes · round 1 · ok");
+
+		engine.writerAttempts.push({
+			task: "revision",
+			round: 1,
+			version: 1,
+			status: "error",
+			startedAt: T0 + 3_000,
+			endedAt: T0 + 3_100,
+			error: "CACHE_DOWN",
+		});
+		const afterError = plain(screen.render(WIDTH));
+		expect(afterError).toContain("revision v1 · error");
+		expect(afterError).toContain("CACHE_DOWN");
 	});
 
 	test("legacy writer log falls back to latest notes and report text", () => {

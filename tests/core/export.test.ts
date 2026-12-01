@@ -259,6 +259,15 @@ describe("session export", () => {
 					endedAt: 10,
 					toolCalls: [revisionCall],
 				},
+				{
+					task: "report",
+					round: 1,
+					version: 0,
+					status: "error",
+					startedAt: 11,
+					endedAt: 12,
+					error: "DRAFT_DOWN",
+				},
 			],
 		});
 
@@ -270,6 +279,9 @@ describe("session export", () => {
 		expect(markdown).toContain("- error: VERIFY_DOWN");
 		expect(markdown).toContain("### Revision v1 → v2 · ok");
 		expect(markdown).not.toContain("### Revision v1 → v1");
+		expect(markdown).toContain("### Report · error");
+		expect(markdown).not.toContain("### Report v1 · error");
+		expect(markdown).toContain("- error: DRAFT_DOWN");
 		await checkGolden("writer-tools-export.md", markdown);
 	});
 

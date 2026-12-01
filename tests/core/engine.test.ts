@@ -183,9 +183,9 @@ class ToolAwareRunner implements TurnRunner {
 
 class CallsThenResultRunner implements TurnRunner {
 	requests: TurnRequest[] = [];
-	#script: Array<{ result: TurnResult; calls?: ToolCallRecord[] }>;
+	#script: Array<{ result?: TurnResult; calls?: ToolCallRecord[]; throwAfterCalls?: string }>;
 
-	constructor(script: Array<{ result: TurnResult; calls?: ToolCallRecord[] }>) {
+	constructor(script: Array<{ result?: TurnResult; calls?: ToolCallRecord[]; throwAfterCalls?: string }>) {
 		this.#script = script.slice();
 	}
 
@@ -197,6 +197,8 @@ class CallsThenResultRunner implements TurnRunner {
 			request.onToolStart?.(call);
 			request.onToolEnd?.(call);
 		}
+		if (entry.throwAfterCalls !== undefined) throw new Error(entry.throwAfterCalls);
+		if (!entry.result) return { status: "error", error: "no scripted result" };
 		if (entry.result.status === "ok") request.onDelta(entry.result.text);
 		return entry.result;
 	}
@@ -819,6 +821,45 @@ describe("DiscussionEngine", () => {
 		expect(restored.writerAttempts).toEqual(engine.writerAttempts);
 	});
 
+	test("dedupes a writer tool call reported through onToolEnd and the final result", async () => {
+		const call: ToolCallRecord = {
+			id: "dup-call",
+			name: "read",
+			input: { path: "notes.md" },
+			output: "DATA",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		const runner = new CallsThenResultRunner([
+			{ result: ok("ADA\n<QUORUM>TRUE</QUORUM>") },
+			{ result: ok("BOB\n<QUORUM>TRUE</QUORUM>") },
+			{
+				result: {
+					status: "ok",
+					text: "NOTES",
+					thinking: "",
+					usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+					toolCalls: [call],
+				},
+				calls: [call],
+			},
+		]);
+		const engine = createEngine(config(), runner);
+		engine.subscribe((event) => {
+			if (event.type === "notes") engine.stop();
+		});
+
+		await engine.start();
+
+		expect(engine.writerAttempts).toHaveLength(1);
+		expect(engine.writerAttempts[0]).toMatchObject({
+			task: "notes",
+			status: "ok",
+			toolCalls: [{ id: "dup-call", name: "read", output: "DATA" }],
+		});
+		expect(engine.writerAttempts[0]?.toolCalls).toHaveLength(1);
+	});
+
 	test("writer report failure preserves notes and records no report history", async () => {
 		const reportCall: ToolCallRecord = {
 			id: "report-failure-call",
@@ -921,6 +962,70 @@ describe("DiscussionEngine", () => {
 		expect(engine.reportHistory[0]?.toolCalls).toBeUndefined();
 	});
 
+	test("retains notes tool calls when the writer turn throws", async () => {
+		const call: ToolCallRecord = {
+			id: "notes-throw-call",
+			name: "read",
+			input: { path: "notes.md" },
+			output: "DATA",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		const runner = new CallsThenResultRunner([
+			{ result: ok("ADA\n<QUORUM>TRUE</QUORUM>") },
+			{ result: ok("BOB\n<QUORUM>TRUE</QUORUM>") },
+			{ throwAfterCalls: "NOTES_THROW", calls: [call] },
+		]);
+		const engine = createEngine(config(), runner);
+		engine.subscribe((event) => {
+			if (event.type === "notice" && engine.writerAttempts.length === 1) engine.stop();
+		});
+
+		await engine.start();
+
+		expect(engine.writerAttempts).toHaveLength(1);
+		expect(engine.writerAttempts[0]).toMatchObject({
+			task: "notes",
+			version: 0,
+			status: "error",
+			error: "NOTES_THROW",
+			toolCalls: [{ id: "notes-throw-call", name: "read", output: "DATA" }],
+		});
+		expect(engine.notesHistory).toEqual([]);
+	});
+
+	test("retains report tool calls when the writer turn throws", async () => {
+		const call: ToolCallRecord = {
+			id: "report-throw-call",
+			name: "read",
+			input: { path: "report.md" },
+			output: "DATA",
+			startedAt: 1,
+			endedAt: 2,
+		};
+		const runner = new CallsThenResultRunner([
+			{ result: ok("ADA\n<QUORUM>TRUE</QUORUM>") },
+			{ result: ok("BOB\n<QUORUM>TRUE</QUORUM>") },
+			{ result: ok("NOTES") },
+			{ throwAfterCalls: "REPORT_THROW", calls: [call] },
+		]);
+		const engine = createEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("stopped");
+		expect(engine.report).toBe("");
+		expect(engine.reportVersion).toBe(0);
+		expect(engine.reportHistory).toEqual([]);
+		expect(engine.writerAttempts.at(-1)).toMatchObject({
+			task: "report",
+			version: 0,
+			status: "error",
+			error: "REPORT_THROW",
+			toolCalls: [{ id: "report-throw-call", name: "read", output: "DATA" }],
+		});
+	});
+
 	test("does not journal aborted writer turns", async () => {
 		const runner = new ScriptedRunner([
 			ok("ADA\n<QUORUM>TRUE</QUORUM>"),
@@ -933,6 +1038,43 @@ describe("DiscussionEngine", () => {
 
 		expect(engine.writerAttempts).toEqual([]);
 		expect(engine.notesHistory).toEqual([]);
+	});
+
+	test("does not journal an aborted report draft", async () => {
+		const runner = new ScriptedRunner([
+			ok("ADA\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			{ status: "aborted" },
+		]);
+		const engine = createEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.writerAttempts.map((attempt) => attempt.task)).toEqual(["notes"]);
+		expect(engine.report).toBe("");
+		expect(engine.reportVersion).toBe(0);
+		expect(engine.reportHistory).toEqual([]);
+	});
+
+	test("does not journal an aborted revision", async () => {
+		const runner = new ScriptedRunner([
+			ok("ADA\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			{ status: "aborted" },
+		]);
+		const engine = createEngine(config(), runner);
+
+		await engine.start();
+
+		expect(engine.writerAttempts.map((attempt) => attempt.task)).toEqual(["notes", "report"]);
+		expect(engine.report).toBe("REPORT");
+		expect(engine.reportVersion).toBe(1);
+		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1]);
+		expect(engine.messages.some((entry) => entry.kind === "review")).toBe(true);
 	});
 
 	test("writer tools default to none and unavailable names are dropped", async () => {
