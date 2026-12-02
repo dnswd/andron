@@ -59,6 +59,10 @@ function textDone(text: string): AssistantMessageEvent {
 	return { type: "done", reason: "stop", message: assistantWith([{ type: "text", text }]) };
 }
 
+function thinkingDelta(delta: string): AssistantMessageEvent {
+	return { type: "thinking_delta", contentIndex: 0, delta, partial: assistant() };
+}
+
 function toolSpec(name: string, execute: ToolSpec["execute"], overrides: Partial<ToolSpec> = {}): ToolSpec {
 	return {
 		name,
@@ -547,6 +551,125 @@ describe("PiTurnRunner", () => {
 
 		expect(result).toEqual({ status: "error", error: "Tool step limit (8) reached before a final response" });
 		expect(executions).toBe(8);
+	});
+
+	test("queues a reminder for the next request without interrupting the stall", async () => {
+		const call = toolCall("call-lookup", "lookup", {});
+		const tool = toolSpec("lookup", async () => ({ content: "DATA" }));
+		const snapshots: { roles: string[]; reminder?: string }[] = [];
+		let requests = 0;
+		const stream: StreamFunction = (_model, context) => {
+			const reminder = context.messages.find((message) => message.role === "developer");
+			snapshots.push({
+				roles: context.messages.map((message) => message.role),
+				reminder: reminder ? JSON.stringify(reminder) : undefined,
+			});
+			requests++;
+			if (requests === 1) return streamOf([thinkingDelta("AAAA"), thinkingDelta("BBBB"), toolDone([call])]);
+			return streamOf([textDone("ACTED")]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), {
+			stream,
+			retryDelayMs: 0,
+			tools: [tool],
+			stallThinkingTokens: 1,
+		});
+
+		const result = await runner.run(request({ tools: [tool] }));
+
+		if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		expect(result.text).toBe("ACTED");
+		expect(requests).toBe(2);
+		// The stalled request still completed and its tool ran; the reminder is
+		// queued after the committed assistant turn and tool result.
+		expect(snapshots[0]?.roles).toEqual(["user"]);
+		expect(snapshots[1]?.roles).toEqual(["user", "assistant", "toolResult", "developer"]);
+		expect(snapshots[1]?.reminder).toContain("system-interrupt reason=");
+		expect(snapshots[1]?.reminder).toContain("reasoning_without_tool_calls");
+		expect(snapshots[1]?.reminder).toContain("tokens of reasoning without any output or tool call");
+	});
+
+	test("resets the reasoning-stall counter when output starts", async () => {
+		const call = toolCall("call-lookup", "lookup", {});
+		const tool = toolSpec("lookup", async () => ({ content: "DATA" }));
+		const snapshots: string[][] = [];
+		let requests = 0;
+		const stream: StreamFunction = (_model, context) => {
+			snapshots.push(context.messages.map((message) => message.role));
+			requests++;
+			if (requests === 1) {
+				return streamOf([
+					thinkingDelta("AAA"),
+					{ type: "text_delta", contentIndex: 1, delta: "x", partial: assistant() },
+					thinkingDelta("BBB"),
+					toolDone([call]),
+				]);
+			}
+			return streamOf([textDone("DONE")]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), {
+			stream,
+			retryDelayMs: 0,
+			tools: [tool],
+			stallThinkingTokens: 1,
+		});
+
+		const result = await runner.run(request({ tools: [tool] }));
+
+		if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		expect(result.text).toBe("DONE");
+		expect(snapshots[1]).toEqual(["user", "assistant", "toolResult"]);
+	});
+
+	test("does not queue a reminder when the nudge budget is zero", async () => {
+		const call = toolCall("call-lookup", "lookup", {});
+		const tool = toolSpec("lookup", async () => ({ content: "DATA" }));
+		const snapshots: string[][] = [];
+		let requests = 0;
+		const stream: StreamFunction = (_model, context) => {
+			snapshots.push(context.messages.map((message) => message.role));
+			requests++;
+			if (requests === 1) return streamOf([thinkingDelta("AAAA"), toolDone([call])]);
+			return streamOf([textDone("ACTED")]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), {
+			stream,
+			retryDelayMs: 0,
+			tools: [tool],
+			stallThinkingTokens: 1,
+			maxStallNudges: 0,
+		});
+
+		const result = await runner.run(request({ tools: [tool] }));
+
+		if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		expect(result.text).toBe("ACTED");
+		expect(snapshots[1]).toEqual(["user", "assistant", "toolResult"]);
+	});
+
+	test("disables the stall guard when the thinking threshold is zero", async () => {
+		const call = toolCall("call-lookup", "lookup", {});
+		const tool = toolSpec("lookup", async () => ({ content: "DATA" }));
+		const snapshots: string[][] = [];
+		let requests = 0;
+		const stream: StreamFunction = (_model, context) => {
+			snapshots.push(context.messages.map((message) => message.role));
+			requests++;
+			if (requests === 1) return streamOf([thinkingDelta("A".repeat(4000)), toolDone([call])]);
+			return streamOf([textDone("ACTED")]);
+		};
+		const runner = new PiTurnRunner(registry({ model }), {
+			stream,
+			retryDelayMs: 0,
+			tools: [tool],
+			stallThinkingTokens: 0,
+		});
+
+		const result = await runner.run(request({ tools: [tool] }));
+
+		if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		expect(result.text).toBe("ACTED");
+		expect(snapshots[1]).toEqual(["user", "assistant", "toolResult"]);
 	});
 
 	test("aborts while a tool is running", async () => {

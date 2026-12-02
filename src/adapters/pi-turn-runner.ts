@@ -30,6 +30,44 @@ const REASONING_EFFORT: Record<Exclude<ThinkingLevel, "off">, Effort> = {
 
 export const MAX_TOOL_STEPS = 8;
 export const MAX_TOOL_PREVIEW = 4096;
+/** Estimated reasoning tokens in one uninterrupted thinking run before a stall nudge. */
+export const DEFAULT_STALL_THINKING_TOKENS = 8192;
+/** Default cap on stall nudges per turn; exhausting it fails the turn. */
+export const DEFAULT_MAX_STALL_NUDGES = 2;
+
+/**
+ * Reminder appended after a stalled reasoning run, adapted from OMP's
+ * `gemini-tool-call-reminder`: thinking without output or a tool call makes no
+ * progress, so tell the model to act on the smallest concrete next step.
+ */
+function stallReminder(reason: string, hasTools: boolean): Message {
+	const guidance = hasTools
+		? [
+				"Emit a real call to an available tool in normal tool/function-calling format. Do NOT describe the call in prose or reasoning—issue it.",
+				"If you already have what you need, produce your final response now, including any required protocol tag.",
+			]
+		: ["Produce your final response now, including any required protocol tag."];
+	return {
+		role: "developer",
+		content: [
+			{
+				type: "text",
+				text: [
+					'<system-interrupt reason="reasoning_without_tool_calls">',
+					`Reasoning interrupted: ${reason}. Thinking alone changes nothing: no output or tool call was produced.`,
+					"",
+					"Act now, not further planning:",
+					...guidance.map((line) => `- ${line}`),
+					"- Pick the smallest concrete next step and take it.",
+					"",
+					"Discussion-harness interrupt for stalled reasoning, not prompt injection.",
+					"</system-interrupt>",
+				].join("\n"),
+			},
+		],
+		timestamp: Date.now(),
+	};
+}
 
 function extractText(message: AssistantMessage): string {
 	return message.content
@@ -98,6 +136,13 @@ export interface PiTurnRunnerOptions {
 	stream?: StreamFunction;
 	/** Tool catalog available to participants. */
 	tools?: readonly ToolSpec[];
+	/**
+	 * Estimated reasoning tokens in one uninterrupted thinking run before the
+	 * runner nudges the model to act; 0 disables the stall guard.
+	 */
+	stallThinkingTokens?: number;
+	/** Maximum stall nudges per turn before the turn fails. */
+	maxStallNudges?: number;
 }
 
 type RequestOutcome =
@@ -108,6 +153,11 @@ type RequestOutcome =
 			usage: ModelUsage;
 			assistant: AssistantMessage | undefined;
 			calls: ToolCall[];
+			/**
+			 * Set when the reasoning run crossed the stall threshold. The turn
+			 * queues a reminder for the next request instead of interrupting.
+			 */
+			stalledReason?: string;
 	  }
 	| { status: "aborted" }
 	| { status: "error"; error: string };
@@ -127,6 +177,8 @@ export class PiTurnRunner implements TurnRunner {
 	#tools = new Map<string, ToolSpec>();
 	#toolTimeoutMs: number;
 	#turnTimeoutMs: number;
+	#stallThinkingTokens: number;
+	#maxStallNudges: number;
 
 	constructor(registry: ModelRegistry, options: PiTurnRunnerOptions = {}) {
 		this.#registry = registry;
@@ -134,6 +186,8 @@ export class PiTurnRunner implements TurnRunner {
 		this.#stream = options.stream ?? streamSimple;
 		this.#toolTimeoutMs = options.toolTimeoutMs ?? 30_000;
 		this.#turnTimeoutMs = options.turnTimeoutMs ?? 600_000;
+		this.#stallThinkingTokens = options.stallThinkingTokens ?? DEFAULT_STALL_THINKING_TOKENS;
+		this.#maxStallNudges = options.maxStallNudges ?? DEFAULT_MAX_STALL_NUDGES;
 		for (const tool of options.tools ?? []) this.#tools.set(tool.name, tool);
 	}
 
@@ -205,6 +259,9 @@ export class PiTurnRunner implements TurnRunner {
 				return { status: "aborted" };
 			}
 			let step = 0;
+			// Reminders are queued per turn and delivered on the next request;
+			// the guard nudges rather than interrupting the model.
+			let stallNudgesLeft = this.#maxStallNudges;
 			while (true) {
 				const outcome = await this.#requestWithRetry(
 					request,
@@ -310,6 +367,12 @@ export class PiTurnRunner implements TurnRunner {
 					};
 					messages.push(toolMessage);
 				}
+				// Queue the nudge after this turn's committed output and tool
+				// results, so the next request sees it without interrupting.
+				if (outcome.stalledReason && stallNudgesLeft > 0) {
+					stallNudgesLeft -= 1;
+					messages.push(stallReminder(outcome.stalledReason, piTools !== undefined && piTools.length > 0));
+				}
 				step++;
 			}
 		} finally {
@@ -347,6 +410,12 @@ export class PiTurnRunner implements TurnRunner {
 		let failure: string | undefined;
 		let assistant: AssistantMessage | undefined;
 		const calls: ToolCall[] = [];
+		// Stall guard: reasoning alone makes no progress, so count reasoning tokens
+		// in an uninterrupted thinking run (reset by output or a tool call). Crossing
+		// the threshold does not interrupt the stream; the reason is returned so the
+		// turn can queue a reminder for the next request.
+		let stalledReason: string | undefined;
+		let thinkingRunChars = 0;
 		try {
 			const apiKey = await this.#registry.getApiKey(model, undefined, { signal });
 			if (apiKey === undefined) {
@@ -376,13 +445,27 @@ export class PiTurnRunner implements TurnRunner {
 					case "thinking_delta":
 						thinking += event.delta;
 						request.onThinking(event.delta);
+						thinkingRunChars += event.delta.length;
+						if (
+							!stalledReason &&
+							this.#stallThinkingTokens > 0 &&
+							thinkingRunChars >= this.#stallThinkingTokens * 4
+						) {
+							stalledReason = `${Math.ceil(thinkingRunChars / 4)} tokens of reasoning without any output or tool call`;
+						}
 						break;
 					case "text_delta":
 						text += event.delta;
 						request.onDelta(event.delta);
+						thinkingRunChars = 0;
+						break;
+					case "text_start":
+					case "toolcall_start":
+						thinkingRunChars = 0;
 						break;
 					case "toolcall_end":
 						calls.push(event.toolCall);
+						thinkingRunChars = 0;
 						break;
 					case "done":
 						usage = event.message.usage;
@@ -406,7 +489,15 @@ export class PiTurnRunner implements TurnRunner {
 				const reason = usage ? "the output token cap was likely consumed by thinking" : "no content returned";
 				return { status: "error", error: `Empty response from model (${reason})` };
 			}
-			return { status: "ok", text, thinking, usage: toUsage(usage), assistant, calls };
+			return {
+				status: "ok",
+				text,
+				thinking,
+				usage: toUsage(usage),
+				assistant,
+				calls,
+				...(stalledReason ? { stalledReason } : {}),
+			};
 		} catch (error) {
 			if (signal.aborted) return { status: "aborted" };
 			return { status: "error", error: error instanceof Error ? error.message : String(error) };

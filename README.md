@@ -177,6 +177,8 @@ Returning to the session list from a run (`ctrl+q` → `r`) preserves the sessio
 
 Participant failure handling: each turn retries once; a failed participant abstains for that turn. Three consecutive failures stop the session with an error.
 
+Reasoning-stall guard: when a turn's streamed reasoning exceeds an estimated ~8k thinking tokens without any output or tool call, the runner does not interrupt the request. It queues a hidden `<system-interrupt>` reminder for the model's next request in the same turn — appended after the committed assistant turn and any tool results — telling it to act on the next concrete step (call a tool if one is genuinely needed, otherwise emit the response with its protocol tag). The guard nudges the model out of a degenerate thinking run rather than hard-capping its output or aborting its work; up to two reminders are queued per turn. Output and tool calls reset the thinking-run counter, so productive long turns are unaffected.
+
 ## Development
 
 ```sh
