@@ -331,6 +331,19 @@ export class DiscussionEngine {
 		}
 	}
 
+	/** Publish an answered ask to the shared transcript so every later turn sees it. */
+	publishUserAnswer(content: string): void {
+		const trimmed = content.trim();
+		if (!trimmed || this.#isFinished()) return;
+		this.#pushMessage({
+			role: "user",
+			authorId: null,
+			authorName: "You",
+			kind: "answer",
+			content: trimmed,
+		});
+	}
+
 	stop(): void {
 		if (this.#isFinished()) return;
 		this.#stopRequested = true;

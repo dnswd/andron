@@ -35,7 +35,10 @@ import {
 import { modalFrame, modalInnerWidth } from "../components/modal.ts";
 import { transcriptToolCallLines } from "./tool-call.ts";
 import type { ShellApprovalRequest } from "../../adapters/tools/shell.ts";
+import { HtmlFormDialog } from "@oh-my-pi/pi-tui/html-form/dialog";
+import { parseHtmlForm } from "@oh-my-pi/pi-tui/html-form/parse";
 import type { ApprovalBroker } from "./approval.ts";
+import type { AskBroker } from "./ask.ts";
 
 export interface DiscussionCallbacks {
 	onReturnToSetup(): void;
@@ -170,6 +173,11 @@ export class DiscussionScreen implements Component {
 	#unsubscribe: () => void;
 	#approval: ApprovalBroker | undefined;
 	#approvalUnsubscribe: (() => void) | undefined;
+	#ask: AskBroker | undefined;
+	#askUnsubscribe: (() => void) | undefined;
+	#askDialog: HtmlFormDialog | undefined;
+	#askHtml: string | undefined;
+	#askReleased = false;
 	#ticker: NodeJS.Timeout | undefined = undefined;
 	#flashTimer: NodeJS.Timeout | undefined = undefined;
 
@@ -180,6 +188,7 @@ export class DiscussionScreen implements Component {
 		callbacks: DiscussionCallbacks,
 		artifacts?: DiscussionArtifacts,
 		approval?: ApprovalBroker,
+		ask?: AskBroker,
 	) {
 		this.#ui = ui;
 		this.#engine = engine;
@@ -188,6 +197,8 @@ export class DiscussionScreen implements Component {
 		this.#artifacts = artifacts;
 		this.#approval = approval;
 		this.#approvalUnsubscribe = approval?.subscribe(() => this.#ui.requestRender());
+		this.#ask = ask;
+		this.#askUnsubscribe = ask?.subscribe(() => this.#ui.requestRender());
 		this.#editor = new Editor(getEditorTheme());
 		this.#editor.focused = true;
 		this.#editor.placeholder = () =>
@@ -199,6 +210,10 @@ export class DiscussionScreen implements Component {
 			if (this.#engine.phase !== "discussion" && this.#engine.phase !== "reporting") {
 				this.#setFlash("Session is finished.", true);
 				return;
+			}
+			if (this.#ask?.pending()) {
+				this.#ask.resolve(null);
+				this.#askReleased = false;
 			}
 			this.#engine.steer(text);
 			this.#editor.setText("");
@@ -223,6 +238,10 @@ export class DiscussionScreen implements Component {
 		this.#unsubscribe();
 		this.#approvalUnsubscribe?.();
 		this.#approvalUnsubscribe = undefined;
+		this.#askUnsubscribe?.();
+		this.#askUnsubscribe = undefined;
+		this.#askDialog?.dispose();
+		this.#askDialog = undefined;
 		clearInterval(this.#ticker);
 		clearTimeout(this.#flashTimer);
 		this.#ticker = undefined;
@@ -231,6 +250,11 @@ export class DiscussionScreen implements Component {
 
 	handleInput(data: string): void {
 		if (this.#handleMouseInput(data)) return;
+		this.#syncAsk();
+		if (this.#ask?.pending()) {
+			this.#handleAskInput(data);
+			return;
+		}
 		if (this.#approval?.pending()) {
 			this.#handleApprovalInput(data);
 			return;
@@ -341,6 +365,81 @@ export class DiscussionScreen implements Component {
 			this.#ui.requestRender();
 			return true;
 		});
+	}
+
+	/** Build the OMP form dialog for the current ask and drop it once answered. */
+	#syncAsk(): void {
+		const pending = this.#ask?.pending() ?? null;
+		if (!pending) {
+			const hadAsk = this.#askDialog !== undefined;
+			if (this.#askDialog) this.#askDialog.dispose();
+			this.#askDialog = undefined;
+			this.#askHtml = undefined;
+			this.#askReleased = false;
+			if (hadAsk) this.#editor.focused = !this.#rosterFocus;
+			return;
+		}
+		if (this.#askDialog && this.#askHtml === pending.html) return;
+		this.#askDialog?.dispose();
+		this.#askDialog = undefined;
+		this.#askHtml = undefined;
+		this.#askReleased = false;
+		try {
+			const form = parseHtmlForm(pending.html);
+			this.#askDialog = new HtmlFormDialog(form, {
+				tui: this.#ui,
+				cwd: process.cwd(),
+				onSubmit: (data, notes) => this.#ask?.resolve({ data, notes }),
+				onTimeout: (data, notes) => this.#ask?.resolve({ data, notes, timedOut: true }),
+				onCancel: () => this.#ask?.resolve(null),
+				claimKeys: () => {
+					this.#askReleased = false;
+					this.#editor.focused = false;
+					if (this.#askDialog) this.#askDialog.focused = true;
+					this.#ui.requestRender();
+				},
+				releaseKeys: () => {
+					this.#askReleased = true;
+					if (this.#askDialog) this.#askDialog.focused = false;
+					this.#editor.focused = true;
+					this.#ui.requestRender();
+				},
+			});
+			this.#askDialog.focused = true;
+			this.#editor.focused = false;
+			this.#askHtml = pending.html;
+			this.#overlay = null;
+		} catch {
+			this.#ask?.resolve(null);
+		}
+	}
+
+	#handleAskInput(data: string): void {
+		if (!this.#askDialog) return;
+		if (matchesKey(data, "ctrl+c")) {
+			this.#ask?.resolve(null);
+			this.#engine.stop();
+			this.#callbacks.onQuit();
+			return;
+		}
+		if (this.#askReleased) {
+			if (matchesKey(data, "tab")) {
+				this.#askReleased = false;
+				this.#askDialog.focused = true;
+				this.#ui.requestRender();
+				return;
+			}
+			if (matchesKey(data, "escape")) {
+				this.#ask?.resolve(null);
+				this.#ui.requestRender();
+				return;
+			}
+			this.#editor.handleInput(data);
+			this.#ui.requestRender();
+			return;
+		}
+		this.#askDialog.handleInput(data);
+		this.#ui.requestRender();
 	}
 
 	#handleApprovalInput(data: string): void {
@@ -528,17 +627,31 @@ export class DiscussionScreen implements Component {
 
 	render(width: number): readonly string[] {
 		const rows = Math.max(12, this.#ui.terminal.rows);
+		this.#syncAsk();
 		const approval = this.#approval?.pending();
 		if (approval) return this.#renderApproval(approval, width, rows);
 		if (this.#overlay) return this.#renderOverlay(width, rows);
 
+		const askDialog = this.#askDialog;
+		const askLines = askDialog ? askDialog.render(width).map((line) => truncateToWidth(line, width)) : [];
+		const askHints = askDialog ? [truncateToWidth(askDialog.keyHints(), width)] : [];
 		const editorLines = this.#editor.render(width).map((line) => truncateToWidth(line, width));
 		const flashLine = this.#flash ? 1 : 0;
 		const headerLines = this.#renderHeader(width);
-		const bodyHeight = Math.max(3, rows - headerLines.length - 2 - editorLines.length - flashLine);
+		const bodyHeight = askDialog
+			? Math.max(0, rows - headerLines.length - askLines.length - askHints.length - editorLines.length - 1)
+			: Math.max(3, rows - headerLines.length - 2 - editorLines.length - flashLine);
 		const body = this.#renderBody(width, bodyHeight);
-		const hints = this.#renderHints(width);
-		const lines = [...headerLines, ...body, ...editorLines, flashLine ? this.#flashLine(width) : "", hints];
+		const hints = askDialog ? "" : this.#renderHints(width);
+		const lines = [
+			...headerLines,
+			...body,
+			...askLines,
+			...askHints,
+			...editorLines,
+			flashLine ? this.#flashLine(width) : "",
+			hints,
+		];
 		return lines.slice(0, rows).map((line) => truncateToWidth(line, width));
 	}
 
@@ -1032,6 +1145,7 @@ export class DiscussionScreen implements Component {
 	}
 
 	invalidate(): void {
+		this.#askDialog?.invalidate();
 		this.#editor.invalidate?.();
 		this.#scroll.invalidate();
 	}

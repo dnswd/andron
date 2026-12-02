@@ -8,7 +8,9 @@ import { createEditTool, createWriteTool } from "../adapters/tools/edit.ts";
 import { createGlobTool, createGrepTool } from "../adapters/tools/search.ts";
 import { createShellTool } from "../adapters/tools/shell.ts";
 import { createBrowserTool } from "../adapters/tools/browser.ts";
+import { createAskTool } from "../adapters/tools/ask.ts";
 import { ApprovalBroker } from "./discussion/approval.ts";
+import { AskBroker } from "./discussion/ask.ts";
 import type { ConfigStore, StoredConfig } from "../adapters/config-store.ts";
 import { buildToolCatalog, filterToolNames, type ToolCatalogEntry, type ToolSpec } from "../core/tools.ts";
 import { DiscussionEngine } from "../core/engine.ts";
@@ -112,6 +114,8 @@ export class App implements Component {
 	#availableToolNames: readonly string[];
 	#tools: readonly ToolSpec[];
 	#approval: ApprovalBroker;
+	#ask: AskBroker;
+	#activeEngine: DiscussionEngine | undefined;
 	#screen: Component & { dispose?(): void };
 	#done = Promise.withResolvers<void>();
 	#setupError = "";
@@ -139,9 +143,14 @@ export class App implements Component {
 			createGlobTool(process.cwd()),
 		];
 		this.#approval = new ApprovalBroker();
+		this.#ask = new AskBroker();
 		tools.push(
 			createShellTool(process.cwd(), {
 				approve: (request, signal) => this.#approval.request(request, signal),
+			}),
+			createAskTool({
+				present: (request, signal) => this.#ask.request(request, signal),
+				onAnswered: (_request, _result, content) => this.#activeEngine?.publishUserAnswer(content),
 			}),
 		);
 		if (browserCdpUrl) tools.push(createBrowserTool({ cdpUrl: browserCdpUrl }));
@@ -262,10 +271,12 @@ export class App implements Component {
 
 	async #returnToSessions(): Promise<void> {
 		await this.#resetTools();
+		this.#activeEngine = undefined;
 		this.#showSessions();
 	}
 
 	#attach(engine: DiscussionEngine, run: () => Promise<void>, sessionConfig: SessionConfig): void {
+		this.#activeEngine = engine;
 		engine.onStateChange = () => {
 			void this.#persistence.record(engine.snapshot());
 		};
@@ -280,6 +291,7 @@ export class App implements Component {
 			},
 			{ dir: artifactDir, warning: () => this.#artifactWarning || null },
 			this.#approval,
+			this.#ask,
 		);
 		this.#replaceScreen(screen);
 		void run().catch((error) => {

@@ -169,6 +169,25 @@ describe("prompt isolation", () => {
 		expect(pair.prompt).toContain("draft v2");
 	});
 
+	test("labels a public user answer for every participant", () => {
+		const answered: TranscriptMessage[] = [
+			...transcript,
+			{
+				id: 3,
+				role: "user",
+				authorId: null,
+				authorName: "You",
+				kind: "answer",
+				content: "Question from Ada:\n- Session store: SQLite",
+				timestamp: 3,
+			},
+		];
+		const pair = discussantPrompt(ada, [ada, bob], answered, "TOPIC");
+		expect(pair.prompt).toContain("[USER ANSWER]");
+		expect(pair.prompt).toContain("Question from Ada");
+		expect(pair.prompt).toContain("Session store: SQLite");
+	});
+
 	test("approval revision prompt asks for a verbatim no-op and omits corrections", () => {
 		const pair = approvalRevisionPrompt("Minutes", transcript, "TOPIC", "REPORT_BODY", 2, "Ada", "WRITER_MARKER");
 

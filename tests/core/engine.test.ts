@@ -1,5 +1,6 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
 import { DiscussionEngine, type EngineEnvironment } from "../../src/core/engine.ts";
+import { discussantPrompt } from "../../src/core/prompts.ts";
 import type { TurnRequest, TurnResult, TurnRunner } from "../../src/core/turn-runner.ts";
 import type { ToolCallRecord, ToolSpec } from "../../src/core/tools.ts";
 import {
@@ -2365,5 +2366,35 @@ describe("DiscussionEngine", () => {
 		expect(runner.requests[1]?.participantId).toBe("mom");
 		expect(runner.requests[1]?.kind).toBe("revision");
 		expect(engine.momUsage).toEqual({ input: 17, output: 8, total: 25, cost: 0.0015, turns: 2 });
+	});
+});
+
+describe("user answers", () => {
+	test("publishes an answer to the shared transcript", () => {
+		const engine = createEngine(config(), new ScriptedRunner([]));
+		engine.phase = "discussion";
+		engine.publishUserAnswer("Question from Ada:\n- Session store: SQLite");
+		expect(engine.messages.at(-1)).toMatchObject({
+			role: "user",
+			authorId: null,
+			authorName: "You",
+			kind: "answer",
+			content: "Question from Ada:\n- Session store: SQLite",
+		});
+		const prompt = discussantPrompt(
+			engine.config.participants[1]!,
+			engine.config.participants,
+			engine.messages,
+			engine.config.topic,
+		).prompt;
+		expect(prompt).toContain("[USER ANSWER]");
+		expect(prompt).toContain("Session store: SQLite");
+	});
+
+	test("ignores an answer after the session finished", () => {
+		const engine = createEngine(config(), new ScriptedRunner([]));
+		engine.phase = "completed";
+		engine.publishUserAnswer("Question from Ada:\n- Session store: SQLite");
+		expect(engine.messages.some((message) => message.kind === "answer")).toBe(false);
 	});
 });

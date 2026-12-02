@@ -1,4 +1,4 @@
-export type ToolRisk = "read-only" | "mutating" | "host" | "network";
+export type ToolRisk = "read-only" | "mutating" | "host" | "network" | "interactive";
 
 export type ToolActorRole = "participant" | "writer";
 

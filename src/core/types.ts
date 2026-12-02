@@ -14,7 +14,7 @@ export type SpeakerStatus = "idle" | "thinking" | "speaking" | "error";
 
 export type MessageRole = "user" | "agent" | "mom" | "system";
 
-export type MessageKind = TurnKind | "steer" | "system";
+export type MessageKind = TurnKind | "steer" | "system" | "answer";
 
 export const MESSAGE_KIND_LABELS: Record<MessageKind, string> = {
 	discussion: "discussion",
@@ -24,6 +24,7 @@ export const MESSAGE_KIND_LABELS: Record<MessageKind, string> = {
 	revision: "revision",
 	steer: "steering",
 	system: "system",
+	answer: "answer",
 };
 
 export type SteerBehavior = "interrupt" | "queue";

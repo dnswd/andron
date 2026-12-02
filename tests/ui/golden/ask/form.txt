@@ -1,0 +1,31 @@
+◈ ANDRON · ⠿ discussion · round 1 · quorum 0/1                                     00:00 · 0 tok · —
+  Ask fixture
+── PARTICIPANTS ────────────────│Waiting for the first response…
+0/1 quorum · 0 tok              │
+ ○ Ada                          │Type below to steer at any time. Tab focuses the participant roste…
+    model-1 · low               │
+    0 tok · —                   │
+                                │
+── MINUTES ─────────────────────│
+    not assigned                │
+                                │
+tab roster · ctrl+n notes · ctr…│
+                                │
+                                │
+                                │
+                                │
+                                │
+                                │
+                                │
+╭─ Ask ────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Sessions live in memory and are lost on restart.                                                 │
+│ ❯ Session lifetime (days) *  ≥ 1                                                                 │
+│   │                                                                                              │
+│                                                                                                  │
+│   Submit                                                                                         │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+⏎ submit · ↑/↓ move · ⇥ next field · ⎋ composer
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+╰─ ▏                                          Steer the discussion…  enter sends · ctrl+j newline ─╯
+
+<<<END>>>

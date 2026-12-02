@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { isRecord } from "../../src/core/guards.ts";
+import type { ToolExecutionContext } from "../../src/core/tools.ts";
 import {
 	attachCdp,
 	CdpAbortError,
@@ -1029,6 +1030,220 @@ describe("browser ToolSpec resetSession", () => {
 		expect(transports[1]?.closed).toBe(false);
 		await tool.dispose();
 		expect(transports[1]?.closed).toBe(true);
+	});
+});
+
+function makePerAgentTool(responder: (message: Message) => Reply | undefined) {
+	const transports: ScriptedTransport[] = [];
+	const tool = createBrowserTool({
+		cdpUrl: "http://cdp",
+		fetchDiscovery: discovery([]),
+		transportFactory: () => {
+			const transport = new ScriptedTransport((message) => {
+				if (typeof message.method === "string" && message.method.startsWith("Target.")) return baseReply(message);
+				return responder(message);
+			});
+			transports.push(transport);
+			return transport;
+		},
+		commandTimeoutMs: 100,
+	});
+	return { tool, transports };
+}
+
+describe("browser ToolSpec per-agent tabs", () => {
+	const ada = { actor: { id: "ada", name: "Ada", role: "participant" } } satisfies ToolExecutionContext;
+	const bob = { actor: { id: "bob", name: "Bob", role: "participant" } } satisfies ToolExecutionContext;
+
+	test("gives each agent its own tab and reuses it across turns", async () => {
+		const { tool, transports } = makePerAgentTool(() => evaluateReply("ok"));
+		await tool.execute({ action: "eval", expression: "'ada'" }, signal(), ada);
+		await tool.execute({ action: "eval", expression: "'bob'" }, signal(), bob);
+		expect(transports).toHaveLength(2);
+		expect(transports[0]?.sent.filter((message) => message.method === "Target.createTarget")).toHaveLength(1);
+		expect(transports[1]?.sent.filter((message) => message.method === "Target.createTarget")).toHaveLength(1);
+
+		await tool.execute({ action: "eval", expression: "'ada-again'" }, signal(), ada);
+		expect(transports).toHaveLength(2);
+		expect(transports[0]?.sent.filter((message) => message.method === "Runtime.evaluate")).toHaveLength(2);
+		expect(transports[1]?.sent.filter((message) => message.method === "Runtime.evaluate")).toHaveLength(1);
+		await tool.dispose();
+		expect(transports.every((transport) => transport.closed)).toBe(true);
+	});
+
+	test("separates a participant and the writer even with the same id", async () => {
+		const { tool, transports } = makePerAgentTool(() => evaluateReply("ok"));
+		const participant = { actor: { id: "same", name: "Ada", role: "participant" } } satisfies ToolExecutionContext;
+		const writer = { actor: { id: "same", name: "Minutes", role: "writer" } } satisfies ToolExecutionContext;
+		await tool.execute({ action: "eval", expression: "1" }, signal(), participant);
+		await tool.execute({ action: "eval", expression: "1" }, signal(), writer);
+		expect(transports).toHaveLength(2);
+		await tool.dispose();
+	});
+
+	test("resetSession closes every agent tab and reattaches per agent", async () => {
+		const { tool, transports } = makePerAgentTool(() => evaluateReply("ok"));
+		await tool.execute({ action: "eval", expression: "1" }, signal(), ada);
+		await tool.execute({ action: "eval", expression: "1" }, signal(), bob);
+		await tool.resetSession();
+		expect(transports).toHaveLength(2);
+		expect(transports.every((transport) => transport.closed)).toBe(true);
+		await tool.execute({ action: "eval", expression: "1" }, signal(), ada);
+		await tool.execute({ action: "eval", expression: "1" }, signal(), bob);
+		expect(transports).toHaveLength(4);
+		expect(transports.slice(2).every((transport) => !transport.closed)).toBe(true);
+		await tool.dispose();
+	});
+
+	test("retries one agent after an attach failure without disturbing another agent", async () => {
+		let factoryCalls = 0;
+		const transports: ScriptedTransport[] = [];
+		const tool = createBrowserTool({
+			cdpUrl: "http://cdp",
+			fetchDiscovery: discovery([]),
+			transportFactory: () => {
+				factoryCalls += 1;
+				if (factoryCalls === 1) throw new Error("ws failed");
+				const transport = new ScriptedTransport((message) => {
+					if (typeof message.method === "string" && message.method.startsWith("Target.")) {
+						return baseReply(message);
+					}
+					return evaluateReply("ok");
+				});
+				transports.push(transport);
+				return transport;
+			},
+			commandTimeoutMs: 100,
+		});
+		const failed = await tool.execute({ action: "eval", expression: "1" }, signal(), ada);
+		expect(failed.isError).toBe(true);
+		expect(failed.content).toContain("ws failed");
+		const fromBob = await tool.execute({ action: "eval", expression: "1" }, signal(), bob);
+		expect(fromBob.isError).toBeUndefined();
+		const retried = await tool.execute({ action: "eval", expression: "1" }, signal(), ada);
+		expect(retried.isError).toBeUndefined();
+		expect(transports).toHaveLength(2);
+		expect(transports[0]?.sent.filter((message) => message.method === "Target.createTarget")).toHaveLength(1);
+		expect(transports[1]?.sent.filter((message) => message.method === "Target.createTarget")).toHaveLength(1);
+		await tool.dispose();
+	});
+
+	test("shares the default tab when no actor context is supplied", async () => {
+		const { tool, transports } = makePerAgentTool(() => evaluateReply("ok"));
+		await tool.execute({ action: "eval", expression: "1" }, signal());
+		await tool.execute({ action: "eval", expression: "2" }, signal());
+		expect(transports).toHaveLength(1);
+		expect(transports[0]?.sent.filter((message) => message.method === "Target.createTarget")).toHaveLength(1);
+		await tool.dispose();
+	});
+});
+
+interface FakePageState {
+	url: string;
+	title: string;
+	text: string;
+	marker: string;
+	version: number;
+}
+
+/** Stateful CDP double: each target owns an independent page, as a real browser does. */
+function makeStatefulPerAgentTool() {
+	const pages = new Map<string, FakePageState>();
+	const targetsBySession = new Map<string, string>();
+	const transports: ScriptedTransport[] = [];
+	let nextTarget = 0;
+	const tool = createBrowserTool({
+		cdpUrl: "http://cdp",
+		fetchDiscovery: discovery([]),
+		transportFactory: () => {
+			const transport = new ScriptedTransport((message) => {
+				if (message.method === "Target.createTarget") {
+					nextTarget += 1;
+					const targetId = `target-${nextTarget}`;
+					pages.set(targetId, { url: "about:blank", title: "", text: "", marker: "", version: 0 });
+					return { result: { targetId } };
+				}
+				if (message.method === "Target.attachToTarget") {
+					const params = record(message.params);
+					const targetId = String(params.targetId);
+					const sessionId = `session-${targetId}`;
+					targetsBySession.set(sessionId, targetId);
+					return { result: { sessionId } };
+				}
+				const sessionId = typeof message.sessionId === "string" ? message.sessionId : "";
+				const targetId = targetsBySession.get(sessionId);
+				const page = targetId ? pages.get(targetId) : undefined;
+				if (!page) throw new Error("fake CDP received a command for an unknown target");
+				const params = record(message.params);
+				if (message.method === "Page.navigate") {
+					const url = String(params.url);
+					const isBob = url.includes("bob");
+					page.url = url;
+					page.title = isBob ? "Bob" : "Ada";
+					page.text = isBob ? "BOB PAGE" : "ADA PAGE";
+					page.marker = isBob ? "bob" : "ada";
+					page.version += 1;
+					return { result: {} };
+				}
+				if (message.method !== "Runtime.evaluate") return undefined;
+				const expression = String(params.expression);
+				if (expression === DOCUMENT_STATE_EXPRESSION) {
+					return evaluateReply({ href: page.url, readyState: "complete", identity: String(page.version) });
+				}
+				if (expression.includes("document.body")) {
+					return evaluateReply({ url: page.url, title: page.title, text: page.text });
+				}
+				return evaluateReply(page.marker);
+			});
+			transports.push(transport);
+			return transport;
+		},
+		commandTimeoutMs: 100,
+	});
+	return { tool, transports };
+}
+
+describe("browser ToolSpec per-agent page isolation", () => {
+	const ada = { actor: { id: "ada", name: "Ada", role: "participant" } } satisfies ToolExecutionContext;
+	const bob = { actor: { id: "bob", name: "Bob", role: "participant" } } satisfies ToolExecutionContext;
+
+	test("keeps DOM, URL, and title independent between agents", async () => {
+		const { tool, transports } = makeStatefulPerAgentTool();
+		const adaNavigate = await tool.execute({ action: "navigate", url: "data:text/html,ada" }, signal(), ada);
+		expect(adaNavigate.isError).toBeUndefined();
+		const bobNavigate = await tool.execute({ action: "navigate", url: "data:text/html,bob" }, signal(), bob);
+		expect(bobNavigate.isError).toBeUndefined();
+
+		const adaSnapshot = await tool.execute({ action: "snapshot" }, signal(), ada);
+		expect(adaSnapshot.content).toContain("URL: data:text/html,ada");
+		expect(adaSnapshot.content).toContain("TITLE: Ada");
+		expect(adaSnapshot.content).toContain("ADA PAGE");
+		expect(adaSnapshot.content).not.toContain("BOB PAGE");
+
+		const bobSnapshot = await tool.execute({ action: "snapshot" }, signal(), bob);
+		expect(bobSnapshot.content).toContain("URL: data:text/html,bob");
+		expect(bobSnapshot.content).toContain("TITLE: Bob");
+		expect(bobSnapshot.content).toContain("BOB PAGE");
+		expect(bobSnapshot.content).not.toContain("ADA PAGE");
+
+		const adaMarker = await tool.execute({ action: "eval", expression: "marker" }, signal(), ada);
+		expect(adaMarker.content).toContain("ada");
+		const bobMarker = await tool.execute({ action: "eval", expression: "marker" }, signal(), bob);
+		expect(bobMarker.content).toContain("bob");
+
+		const adaNext = await tool.execute({ action: "navigate", url: "data:text/html,ada-next" }, signal(), ada);
+		expect(adaNext.isError).toBeUndefined();
+		const bobStable = await tool.execute({ action: "snapshot" }, signal(), bob);
+		expect(bobStable.content).toContain("BOB PAGE");
+		expect(bobStable.content).not.toContain("ADA PAGE");
+		expect(transports).toHaveLength(2);
+
+		await tool.resetSession();
+		expect(transports.every((transport) => transport.closed)).toBe(true);
+		const adaFresh = await tool.execute({ action: "snapshot" }, signal(), ada);
+		expect(adaFresh.content).not.toContain("ADA PAGE");
+		expect(transports).toHaveLength(3);
+		await tool.dispose();
 	});
 });
 

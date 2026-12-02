@@ -16,7 +16,13 @@ function renderTranscript(messages: readonly TranscriptMessage[]): string {
 	for (const message of messages) {
 		if (message.role === "system") continue;
 		const label =
-			message.role === "user" ? (message.kind === "steer" ? "USER STEERING" : "USER") : message.authorName;
+			message.role === "user"
+				? message.kind === "steer"
+					? "USER STEERING"
+					: message.kind === "answer"
+						? "USER ANSWER"
+						: "USER"
+				: message.authorName;
 		blocks.push(`[${label}]\n${message.content.trim()}`);
 	}
 	return blocks.join("\n\n");
@@ -41,7 +47,7 @@ export function discussantPrompt(
 		"",
 		"Rules:",
 		`- Respond only as ${participant.name}. Never write another participant's turn or invent their messages.`,
-		"- Read the entire transcript, including any [USER STEERING] messages, before replying.",
+		"- Read the entire transcript, including any [USER STEERING] and [USER ANSWER] messages, before replying.",
 		"- Engage with the topic and with what other participants actually said. Add substance: agreements, disagreements, tradeoffs, concrete proposals.",
 		"- Be concise and direct. No preamble, no restating the whole transcript.",
 		"- End your response with exactly one final line:",

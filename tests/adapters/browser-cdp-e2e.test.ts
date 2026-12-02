@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ToolExecutionContext } from "../../src/core/tools.ts";
 import {
 	BrowserTool,
 	UNTRUSTED_CONTENT_END,
@@ -41,6 +42,7 @@ interface LocalBrowser {
 }
 
 let local: LocalBrowser | undefined;
+let localEndpoint: string | undefined;
 
 const FIXTURE_HTML = `<!doctype html>
 <html>
@@ -62,6 +64,8 @@ document.getElementById("name").addEventListener("input", () => {
 </html>`;
 
 const FIXTURE_URL = `data:text/html;charset=utf-8,${encodeURIComponent(FIXTURE_HTML)}`;
+const ADA_URL = `data:text/html;charset=utf-8,${encodeURIComponent("<title>Ada</title><h1>ADA ONLY</h1>")}`;
+const BOB_URL = `data:text/html;charset=utf-8,${encodeURIComponent("<title>Bob</title><h1>BOB ONLY</h1>")}`;
 
 interface PageTarget {
 	id: string;
@@ -232,8 +236,10 @@ async function launchLocalBrowser(binary: string): Promise<string> {
 
 async function resolveEndpoint(): Promise<string> {
 	if (EXTERNAL_URL) return EXTERNAL_URL;
+	if (localEndpoint) return localEndpoint;
 	if (!LOCAL_BINARY) throw new Error("no Chromium/Chrome binary discovered");
-	return launchLocalBrowser(LOCAL_BINARY);
+	localEndpoint = await launchLocalBrowser(LOCAL_BINARY);
+	return localEndpoint;
 }
 
 afterAll(async () => {
@@ -316,6 +322,47 @@ describe.skipIf(!ENABLED)("browser CDP end-to-end", () => {
 				const disposed = await tool.execute({ action: "snapshot" }, new AbortController().signal);
 				expect(disposed.isError).toBe(true);
 				expect(disposed.content).toContain("browser tool is disposed");
+			} finally {
+				await tool.dispose();
+			}
+		},
+		90_000,
+	);
+
+	test(
+		"keeps each agent's tab isolated",
+		async () => {
+			const cdpUrl = await resolveEndpoint();
+			const tool = new BrowserTool({
+				cdpUrl,
+				connectTimeoutMs: 30_000,
+				commandTimeoutMs: 10_000,
+				navigateTimeoutMs: 20_000,
+			});
+			const signal = new AbortController().signal;
+			const ada = { actor: { id: "ada", name: "Ada", role: "participant" } } satisfies ToolExecutionContext;
+			const bob = { actor: { id: "bob", name: "Bob", role: "participant" } } satisfies ToolExecutionContext;
+			try {
+				const adaNavigate = await tool.execute({ action: "navigate", url: ADA_URL }, signal, ada);
+				expect(adaNavigate.isError).toBeUndefined();
+				const bobNavigate = await tool.execute({ action: "navigate", url: BOB_URL }, signal, bob);
+				expect(bobNavigate.isError).toBeUndefined();
+
+				const adaSnapshot = await tool.execute({ action: "snapshot" }, signal, ada);
+				expect(adaSnapshot.isError).toBeUndefined();
+				expect(adaSnapshot.content).toContain("ADA ONLY");
+				expect(adaSnapshot.content).not.toContain("BOB ONLY");
+
+				const bobSnapshot = await tool.execute({ action: "snapshot" }, signal, bob);
+				expect(bobSnapshot.isError).toBeUndefined();
+				expect(bobSnapshot.content).toContain("BOB ONLY");
+				expect(bobSnapshot.content).not.toContain("ADA ONLY");
+
+				const titles = (await listPageTargets(cdpUrl))
+					.map((target) => target.title)
+					.filter((title) => title === "Ada" || title === "Bob")
+					.sort();
+				expect(titles).toEqual(["Ada", "Bob"]);
 			} finally {
 				await tool.dispose();
 			}
