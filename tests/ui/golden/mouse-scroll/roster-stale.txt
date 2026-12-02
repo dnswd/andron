@@ -1,0 +1,24 @@
+◈ ANDRON · ⠋ discussion · round 2 · quorum 1/2 · report v1                1:02:03 · 3.8k tok · $0.02
+  Design a zero-downtime multi-region migration plan
+── PARTICIPANTS ────────────────│
+1/2 quorum · 3.8k tok           │Ada · discussion · 14:02 · Q
+ ◐ Ada  stale report Q          │ Logical replication is the first seam: publish the tables that
+    model-1 · low               │ survive the cutover, then let each region replay from a regional
+    2.0k tok · $0.01            │ slot. We should rehearse the failover twice and measure
+ ◐ Bob  stale Q                 │ replication lag before we promise anything to the customer.
+    model-2 · low               │
+    1.3k tok · $0.0071          │Bob · discussion · 14:02 · Q
+                                │ A dual-write window sounds safer than it is without idempotency
+── MINUTES ─────────────────────│ keys. I would rather freeze one write path, verify the lag, and
+● Minutes                       │ only then flip reads and retire the old writer in a second step.
+    fixture/model-mom · report …│
+    500 tok · $0.0042           │Ada · discussion · 14:02 · Q
+                                │ One correction to the rollback story: backups alone do not
+tab roster · ctrl+n notes · ctr…│ restore a region that is still accepting writes. The plan needs a
+                                │ documented drain and a fence token so the old primary cannot come
+                                │ back. FIXTURE-TAIL-MARKER
+                                │
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+╰─ ▏                                          Steer the discussion…  enter sends · ctrl+j newline ─╯
+
+tab roster · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r report · ctrl+s export · ctrl+…

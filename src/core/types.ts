@@ -101,8 +101,22 @@ export interface ParticipantRuntime {
 	status: SpeakerStatus;
 	/** Latest explicit quorum vote, null before the first or after a steer reset. */
 	quorum: boolean | null;
+	/**
+	 * True when the latest TRUE vote stopped counting because the discussion
+	 * state changed afterwards (external input or a workspace mutation).
+	 */
+	quorumStale?: boolean;
+	/** Why the quorum vote went stale; surfaced to the agent on its next turn. */
+	quorumStaleReason?: string;
 	/** Whether this agent approved the current report draft. */
 	approved: boolean;
+	/**
+	 * True when the latest approval stopped counting because a later review
+	 * asked for corrections or the draft changed afterwards.
+	 */
+	approvalStale?: boolean;
+	/** Why the approval went stale; surfaced to the agent on its next review. */
+	approvalStaleReason?: string;
 	usage: UsageTotals;
 	error?: string;
 }
@@ -229,7 +243,11 @@ export interface PersistedSessionState {
 		string,
 		{
 			quorum: boolean | null;
+			quorumStale?: boolean;
+			quorumStaleReason?: string;
 			approved: boolean;
+			approvalStale?: boolean;
+			approvalStaleReason?: string;
 			usage: UsageTotals;
 			error?: string;
 		}

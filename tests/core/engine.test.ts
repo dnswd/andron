@@ -301,6 +301,16 @@ function ok(text: string, thinking = ""): TurnResult {
 	};
 }
 
+function okCalls(text: string, toolCalls: ToolCallRecord[]): TurnResult {
+	return {
+		status: "ok",
+		text,
+		thinking: "",
+		usage: { input: 10, output: 5, totalTokens: 15, cost: 0.001 },
+		toolCalls,
+	};
+}
+
 function message(partial: Partial<TranscriptMessage>): TranscriptMessage {
 	return {
 		id: 1,
@@ -1460,7 +1470,7 @@ describe("DiscussionEngine", () => {
 		expect([...engine.approved].sort()).toEqual(["ada", "bob"]);
 	});
 
-	test("a rejection with an unchanged draft preserves an earlier approval", async () => {
+	test("a rejection with an unchanged draft stales an earlier approval", async () => {
 		const runner = new ScriptedRunner([
 			ok("<QUORUM>TRUE</QUORUM>"),
 			ok("<QUORUM>TRUE</QUORUM>"),
@@ -1481,8 +1491,128 @@ describe("DiscussionEngine", () => {
 		expect(engine.phase).toBe("completed");
 		expect(engine.reportVersion).toBe(1);
 		expect(engine.reportHistory).toHaveLength(1);
-		expect([...engine.approved]).toEqual(["ada"]);
+		expect([...engine.approved]).toEqual([]);
+		expect(engine.runtime.get("ada")?.approvalStale).toBe(true);
+		expect(engine.runtime.get("ada")?.approvalStaleReason).toContain("Bob requested corrections");
 		expect(engine.runtime.get("bob")?.approved).toBe(false);
+	});
+
+	test("a workspace mutation stales earlier quorum votes and re-asks with awareness", async () => {
+		const mutation: ToolCallRecord = {
+			id: "call-edit",
+			name: "edit",
+			input: { path: "spec.md" },
+			startedAt: 1,
+			endedAt: 2,
+			output: "Edited spec.md",
+			mutations: [{ path: "spec.md", tool: "edit", at: 1, additions: 1, deletions: 1 }],
+		};
+		const runner = new MutationRunner([
+			ok("ada one\n<QUORUM>TRUE</QUORUM>"),
+			okCalls("bob one\n<QUORUM>TRUE</QUORUM>", [mutation]),
+			ok("cy one\n<QUORUM>FALSE</QUORUM>"),
+			ok("NOTES_ONE"),
+			ok("ada two\n<QUORUM>TRUE</QUORUM>"),
+			ok("bob two\n<QUORUM>TRUE</QUORUM>"),
+			ok("cy two\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES_TWO"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+		]);
+		const engine = createEngine(
+			config({
+				participants: [ada, bob, cy],
+				settings: { ...DEFAULT_SETTINGS, maxRounds: 2, maxReportPasses: 2 },
+			}),
+			runner,
+		);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		const staleTurn = runner.requests[4];
+		expect(staleTurn?.participantId).toBe("ada");
+		expect(staleTurn?.system).toContain("STALE AGREEMENT");
+		expect(staleTurn?.system).toContain("the workspace changed (edit by Bob: spec.md) after your vote");
+		expect(engine.runtime.get("ada")?.quorum).toBe(true);
+		expect(engine.runtime.get("ada")?.quorumStale).toBe(false);
+	});
+
+	test("a user answer stales earlier quorum votes", async () => {
+		const runner = new ScriptedRunner([
+			ok("ada one\n<QUORUM>TRUE</QUORUM>"),
+			ok("bob one\n<QUORUM>TRUE</QUORUM>"),
+			ok("cy one\n<QUORUM>FALSE</QUORUM>"),
+			ok("NOTES_ONE"),
+			ok("ada two\n<QUORUM>TRUE</QUORUM>"),
+			ok("bob two\n<QUORUM>TRUE</QUORUM>"),
+			ok("cy two\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES_TWO"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+		]);
+		const engine = createEngine(
+			config({
+				participants: [ada, bob, cy],
+				settings: { ...DEFAULT_SETTINGS, maxRounds: 2, maxReportPasses: 2 },
+			}),
+			runner,
+		);
+		let answered = false;
+		engine.subscribe((event) => {
+			if (!answered && event.type === "turn_start" && event.participantId === "bob" && event.kind === "discussion") {
+				answered = true;
+				engine.publishUserAnswer("New constraint: keep it under budget.");
+			}
+		});
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		expect(runner.requests[4]?.participantId).toBe("ada");
+		expect(runner.requests[4]?.system).toContain("STALE AGREEMENT");
+		expect(runner.requests[4]?.system).toContain("a user answer was added after your vote");
+	});
+
+	test("a correction stales an earlier approval and re-asks it with a stale notice", async () => {
+		const runner = new ScriptedRunner([
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+			ok("fix it"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+		]);
+		const engine = createEngine(
+			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 2 } }),
+			runner,
+		);
+
+		await engine.start();
+
+		expect(engine.phase).toBe("completed");
+		const reReview = runner.requests.find(
+			(request) => request.kind === "review" && request.system.includes("STALE APPROVAL"),
+		);
+		expect(reReview?.participantId).toBe("ada");
+		expect(reReview?.system).toContain("Bob requested corrections");
+		expect([...engine.approved].sort()).toEqual(["ada", "bob"]);
 	});
 
 	test("treats a reviewer correction containing the literal approval token as a revision request", async () => {

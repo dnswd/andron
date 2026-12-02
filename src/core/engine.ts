@@ -181,7 +181,9 @@ export class DiscussionEngine {
 			this.runtime.set(participant.id, {
 				status: "idle",
 				quorum: null,
+				quorumStale: false,
 				approved: false,
+				approvalStale: false,
 				usage: emptyUsage(),
 			});
 		}
@@ -218,7 +220,11 @@ export class DiscussionEngine {
 			this.runtime.set(participant.id, {
 				status: "idle",
 				quorum: saved.quorum,
+				quorumStale: saved.quorumStale === true,
+				...(saved.quorumStaleReason ? { quorumStaleReason: saved.quorumStaleReason } : {}),
 				approved: saved.approved,
+				approvalStale: saved.approvalStale === true,
+				...(saved.approvalStaleReason ? { approvalStaleReason: saved.approvalStaleReason } : {}),
 				usage: { ...saved.usage },
 				error: saved.error,
 			});
@@ -249,7 +255,11 @@ export class DiscussionEngine {
 		for (const [id, value] of this.runtime) {
 			runtime[id] = {
 				quorum: value.quorum,
+				...(value.quorumStale ? { quorumStale: true } : {}),
+				...(value.quorumStaleReason ? { quorumStaleReason: value.quorumStaleReason } : {}),
 				approved: value.approved,
+				...(value.approvalStale ? { approvalStale: true } : {}),
+				...(value.approvalStaleReason ? { approvalStaleReason: value.approvalStaleReason } : {}),
 				usage: { ...value.usage },
 				error: value.error,
 			};
@@ -311,7 +321,15 @@ export class DiscussionEngine {
 		const trimmed = text.trim();
 		if (!trimmed || this.#isFinished()) return;
 		for (const runtime of this.runtime.values()) {
+			if (runtime.quorum === true) {
+				runtime.quorumStale = true;
+				runtime.quorumStaleReason = "a steer was added after your vote";
+			}
 			runtime.quorum = null;
+			if (runtime.approved) {
+				runtime.approvalStale = true;
+				runtime.approvalStaleReason = "a steer was added after your approval";
+			}
 			runtime.approved = false;
 		}
 		this.approved.clear();
@@ -342,6 +360,7 @@ export class DiscussionEngine {
 			kind: "answer",
 			content: trimmed,
 		});
+		if (this.phase === "discussion") this.#staleQuorumVotes("a user answer was added after your vote");
 	}
 
 	stop(): void {
@@ -426,6 +445,28 @@ export class DiscussionEngine {
 		this.#emit({ type: "notice", level, text });
 	}
 
+	/** Stop counting TRUE quorum votes after an external or workspace change. */
+	#staleQuorumVotes(reason: string): void {
+		for (const runtime of this.runtime.values()) {
+			if (runtime.quorum !== true) continue;
+			runtime.quorum = null;
+			runtime.quorumStale = true;
+			runtime.quorumStaleReason = reason;
+		}
+	}
+
+	/** Stop counting approvals after a correction request or a draft change. */
+	#staleApprovals(reason: string, exceptId?: string): void {
+		for (const [id, runtime] of this.runtime) {
+			if (id === exceptId) continue;
+			if (!this.approved.has(id) && !runtime.approved && !runtime.approvalStale) continue;
+			this.approved.delete(id);
+			runtime.approved = false;
+			runtime.approvalStale = true;
+			runtime.approvalStaleReason = reason;
+		}
+	}
+
 	async #loop(): Promise<void> {
 		try {
 			while (!this.#stopRequested) {
@@ -494,7 +535,13 @@ export class DiscussionEngine {
 		const runtime = this.runtime.get(participant.id);
 		if (!runtime) return "ok";
 		const epoch = this.#steerEpoch;
-		const pair = discussantPrompt(participant, this.config.participants, this.messages, this.#topicText());
+		const pair = discussantPrompt(
+			participant,
+			this.config.participants,
+			this.messages,
+			this.#topicText(),
+			runtime.quorumStale ? runtime.quorumStaleReason : undefined,
+		);
 		const outcome = await this.#runTurn({
 			participantId: participant.id,
 			kind: "discussion",
@@ -514,6 +561,8 @@ export class DiscussionEngine {
 			runtime.status = "error";
 			runtime.error = outcome.error;
 			runtime.quorum = steered ? null : false;
+			runtime.quorumStale = false;
+			runtime.quorumStaleReason = undefined;
 			this.#consecutiveErrors++;
 		} else {
 			const parsed = parseQuorum(outcome.text);
@@ -521,7 +570,18 @@ export class DiscussionEngine {
 			vote = parsed.vote ?? undefined;
 			runtime.status = "idle";
 			runtime.error = undefined;
-			runtime.quorum = steered ? null : parsed.vote;
+			if (steered) {
+				// The prompt never saw the steer: a prior agreement is stale and the
+				// pre-steer vote does not count.
+				runtime.quorum = null;
+				runtime.quorumStale = parsed.vote === true;
+				runtime.quorumStaleReason =
+					parsed.vote === true ? "a steer was added after your turn began" : undefined;
+			} else {
+				runtime.quorum = parsed.vote;
+				runtime.quorumStale = false;
+				runtime.quorumStaleReason = undefined;
+			}
 			this.#consecutiveErrors = 0;
 			this.#accumulate(runtime.usage, outcome.usage);
 		}
@@ -530,7 +590,10 @@ export class DiscussionEngine {
 		const roundComplete = spokeThisRound >= this.config.participants.length;
 		const earlyQuorum =
 			!roundComplete &&
-			this.config.participants.every((entry) => this.runtime.get(entry.id)?.quorum === true);
+			this.config.participants.every((entry) => {
+				const state = this.runtime.get(entry.id);
+				return state?.quorum === true && state.quorumStale !== true;
+			});
 		const roundFinished = roundComplete || earlyQuorum;
 		if (roundFinished) this.round++;
 		if (earlyQuorum) this.#currentIndex = this.config.participants.length;
@@ -620,7 +683,10 @@ export class DiscussionEngine {
 			this.#emit({ type: "notes", text: this.notes });
 		}
 
-		const allQuorum = this.config.participants.every((p) => this.runtime.get(p.id)?.quorum === true);
+		const allQuorum = this.config.participants.every((p) => {
+			const state = this.runtime.get(p.id);
+			return state?.quorum === true && state.quorumStale !== true;
+		});
 		if (allQuorum) {
 			this.phase = "reporting";
 			this.#pendingReportDraft = true;
@@ -695,7 +761,11 @@ export class DiscussionEngine {
 		this.#reviewIndex = 0;
 		this.#pass = 0;
 		this.approved.clear();
-		for (const runtime of this.runtime.values()) runtime.approved = false;
+		for (const runtime of this.runtime.values()) {
+			runtime.approved = false;
+			runtime.approvalStale = false;
+			runtime.approvalStaleReason = undefined;
+		}
 		this.#pushMessage({
 			role: "mom",
 			authorId: "mom",
@@ -714,7 +784,14 @@ export class DiscussionEngine {
 		const runtime = this.runtime.get(participant.id);
 		if (!runtime) return "ok";
 		const epoch = this.#steerEpoch;
-		const pair = reviewPrompt(participant, this.messages, this.#topicText(), this.report, this.reportVersion);
+		const pair = reviewPrompt(
+			participant,
+			this.messages,
+			this.#topicText(),
+			this.report,
+			this.reportVersion,
+			runtime.approvalStale ? runtime.approvalStaleReason : undefined,
+		);
 		const outcome = await this.#runTurn({
 			participantId: participant.id,
 			kind: "review",
@@ -748,9 +825,18 @@ export class DiscussionEngine {
 		if (approved && epoch !== this.#steerEpoch) {
 			// Reviewed before the steer: the verdict is void, so ask again next pass.
 			runtime.status = "idle";
+			if (runtime.approved || this.approved.has(participant.id)) {
+				runtime.approved = false;
+				this.approved.delete(participant.id);
+				runtime.approvalStale = true;
+				runtime.approvalStaleReason = "a steer was added after this review began";
+			}
 			this.#reviewIndex++;
 			return "ok";
 		}
+		// A fresh verdict replaces any stale marker.
+		runtime.approvalStale = false;
+		runtime.approvalStaleReason = undefined;
 		if (approved) {
 			runtime.status = "idle";
 			runtime.approved = true;
@@ -778,6 +864,9 @@ export class DiscussionEngine {
 		runtime.status = "idle";
 		runtime.approved = false;
 		this.approved.delete(participant.id);
+		// A correction invalidates earlier approvals even when the writer later
+		// leaves the draft unchanged.
+		this.#staleApprovals(`${participant.name} requested corrections after your approval`, participant.id);
 		const feedback = text || outcome.text;
 		this.#pendingRevision = {
 			reviewerId: participant.id,
@@ -890,7 +979,7 @@ export class DiscussionEngine {
 				timestamp: Date.now(),
 				after: pending.reviewerName,
 			});
-			this.approved.clear();
+			this.#staleApprovals(`the report changed to draft v${this.reportVersion} after your approval`);
 			for (const runtime of this.runtime.values()) runtime.approved = false;
 			const { added, removed } = lineDiffStats(previous, outcome.text);
 			this.#pushMessage({
@@ -1045,6 +1134,13 @@ export class DiscussionEngine {
 					if (index >= 0) this.liveToolCalls[index] = snapshot;
 					else this.liveToolCalls.push(snapshot);
 					recordToolCalls(call);
+					if (this.phase === "discussion" && call.mutations?.length) {
+						const paths = call.mutations.map((mutation) => mutation.path);
+						const target = paths.length === 1 ? (paths[0] ?? "a file") : `${paths.length} files`;
+						this.#staleQuorumVotes(
+							`the workspace changed (${call.name} by ${spec.model.name}: ${target}) after your vote`,
+						);
+					}
 					this.#emit({ type: "tool_end", call: { ...snapshot } });
 				},
 				onDelta: (delta) => {

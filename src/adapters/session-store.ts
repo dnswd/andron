@@ -88,13 +88,27 @@ function sanitizeUsage(value: unknown): UsageTotals | null {
 
 function sanitizeRuntimeEntry(value: unknown): PersistedSessionState["runtime"][string] | null {
 	if (!isRecord(value)) return null;
-	const { quorum, approved, usage, error } = value;
+	const { quorum, quorumStale, quorumStaleReason, approved, approvalStale, approvalStaleReason, usage, error } =
+		value;
 	if (quorum !== null && typeof quorum !== "boolean") return null;
+	if (quorumStale !== undefined && typeof quorumStale !== "boolean") return null;
+	if (quorumStaleReason !== undefined && typeof quorumStaleReason !== "string") return null;
 	if (typeof approved !== "boolean") return null;
+	if (approvalStale !== undefined && typeof approvalStale !== "boolean") return null;
+	if (approvalStaleReason !== undefined && typeof approvalStaleReason !== "string") return null;
 	const parsedUsage = sanitizeUsage(usage);
 	if (!parsedUsage) return null;
 	if (error !== undefined && typeof error !== "string") return null;
-	return { quorum, approved, usage: parsedUsage, ...(typeof error === "string" ? { error } : {}) };
+	return {
+		quorum,
+		...(quorumStale === true ? { quorumStale: true } : {}),
+		...(typeof quorumStaleReason === "string" ? { quorumStaleReason } : {}),
+		approved,
+		...(approvalStale === true ? { approvalStale: true } : {}),
+		...(typeof approvalStaleReason === "string" ? { approvalStaleReason } : {}),
+		usage: parsedUsage,
+		...(typeof error === "string" ? { error } : {}),
+	};
 }
 
 function sanitizeRuntime(value: unknown): PersistedSessionState["runtime"] | null {

@@ -24,7 +24,16 @@ export interface SessionExport {
 	reportHistory?: readonly ReportVersion[];
 	writerAttempts?: readonly WriterAttempt[];
 	fileMutations?: readonly FileMutation[];
-	runtime?: ReadonlyMap<string, { quorum: boolean | null; approved: boolean; usage?: UsageTotals }>;
+	runtime?: ReadonlyMap<
+		string,
+		{
+			quorum: boolean | null;
+			quorumStale?: boolean;
+			approved: boolean;
+			approvalStale?: boolean;
+			usage?: UsageTotals;
+		}
+	>;
 	momUsage?: UsageTotals;
 }
 
@@ -89,7 +98,9 @@ export function buildSessionMarkdown(input: SessionExport): string {
 		const runtime = input.runtime?.get(participant.id);
 		const flags: string[] = [];
 		if (runtime?.quorum) flags.push("quorum");
+		else if (runtime?.quorumStale) flags.push("stale quorum");
 		if (runtime?.approved) flags.push("approved");
+		else if (runtime?.approvalStale) flags.push("stale approval");
 		lines.push(
 			`- ${participant.name} — ${participant.provider}/${participant.modelId} (thinking: ${participant.thinking})${flags.length ? ` [${flags.join(", ")}]` : ""}${usageSuffix(runtime?.usage)} — tools: ${participant.tools?.length ? participant.tools.join(", ") : "none"}`,
 		);

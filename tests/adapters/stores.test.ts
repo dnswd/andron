@@ -392,6 +392,30 @@ const REJECTION_SCENES: RejectionScene[] = [
 		name: "runtime with non-string error",
 		damage: (raw) => { raw.runtime = { ada: { quorum: null, approved: false, usage: emptyUsage(), error: 5 } }; },
 	},
+	{
+		name: "runtime with non-boolean quorum stale flag",
+		damage: (raw) => {
+			raw.runtime = { ada: { quorum: null, approved: false, usage: emptyUsage(), quorumStale: "yes" } };
+		},
+	},
+	{
+		name: "runtime with non-string quorum stale reason",
+		damage: (raw) => {
+			raw.runtime = { ada: { quorum: null, approved: false, usage: emptyUsage(), quorumStaleReason: 5 } };
+		},
+	},
+	{
+		name: "runtime with non-boolean approval stale flag",
+		damage: (raw) => {
+			raw.runtime = { ada: { quorum: null, approved: false, usage: emptyUsage(), approvalStale: "yes" } };
+		},
+	},
+	{
+		name: "runtime with non-string approval stale reason",
+		damage: (raw) => {
+			raw.runtime = { ada: { quorum: null, approved: false, usage: emptyUsage(), approvalStaleReason: 5 } };
+		},
+	},
 	{ name: "non-array approvals", damage: (raw) => { raw.approved = "ada"; } },
 	{ name: "approval with non-string id", damage: (raw) => { raw.approved = ["ada", 7]; } },
 	{ name: "non-number savedAt", damage: (raw) => { raw.savedAt = "now"; } },
@@ -761,7 +785,16 @@ describe("session store", () => {
 			],
 			momUsage: { input: 10, output: 5, total: 15, cost: 0.001, turns: 2 },
 			runtime: {
-				ada: { quorum: true, approved: true, usage: { input: 1, output: 2, total: 3, cost: 0.5, turns: 4 }, error: "warn" },
+				ada: {
+					quorum: null,
+					quorumStale: true,
+					quorumStaleReason: "a steer was added after your vote",
+					approved: false,
+					approvalStale: true,
+					approvalStaleReason: "the report changed to draft v2 after your approval",
+					usage: { input: 1, output: 2, total: 3, cost: 0.5, turns: 4 },
+					error: "warn",
+				},
 				bob: { quorum: null, approved: false, usage: emptyUsage() },
 			},
 			startedAt: 1,
@@ -805,6 +838,12 @@ describe("session store", () => {
 		expect([...engine.approved]).toEqual(["ada"]);
 		expect(engine.runtime.get("ada")?.usage.total).toBe(3);
 		expect(engine.runtime.get("ada")?.error).toBe("warn");
+		expect(engine.runtime.get("ada")?.quorumStale).toBe(true);
+		expect(engine.runtime.get("ada")?.quorumStaleReason).toBe("a steer was added after your vote");
+		expect(engine.runtime.get("ada")?.approvalStale).toBe(true);
+		expect(engine.runtime.get("ada")?.approvalStaleReason).toBe(
+			"the report changed to draft v2 after your approval",
+		);
 		expect(engine.momUsage).toEqual({ input: 10, output: 5, total: 15, cost: 0.001, turns: 2 });
 		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
 	});

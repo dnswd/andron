@@ -863,6 +863,7 @@ export class DiscussionScreen implements Component {
 		if (runtime?.status === "error") return theme.fg("error", "✕");
 		if (runtime?.status === "speaking") return theme.fg("accent", "▸");
 		if (this.#engine.approved.has(participantId)) return theme.fg("success", "●");
+		if (runtime?.approvalStale || runtime?.quorumStale) return theme.fg("warning", "◐");
 		if (runtime?.quorum) return theme.fg("success", "◉");
 		return theme.fg("muted", "○");
 	}
@@ -871,8 +872,10 @@ export class DiscussionScreen implements Component {
 		if (!runtime) return "";
 		const badges: string[] = [];
 		if (this.#engine.approved.has(participantId)) badges.push(theme.fg("success", "✓ report"));
+		if (runtime.approvalStale) badges.push(theme.fg("warning", "stale report"));
 		if (runtime.quorum === true) badges.push(theme.fg("success", "Q"));
 		else if (runtime.quorum === false) badges.push(theme.fg("muted", "—"));
+		if (runtime.quorumStale) badges.push(theme.fg("warning", "stale Q"));
 		return badges.length ? `  ${badges.join(" ")}` : "";
 	}
 
@@ -1128,8 +1131,17 @@ export class DiscussionScreen implements Component {
 		lines.push(`${theme.fg("muted", "model")}     ${participant.provider}/${participant.modelId}`);
 		lines.push(`${theme.fg("muted", "thinking")}  ${engine.effectiveThinking(participant)}`);
 		lines.push(`${theme.fg("muted", "status")}    ${runtime?.status ?? "idle"}`);
-		lines.push(`${theme.fg("muted", "quorum")}    ${runtime?.quorum === true ? "yes" : runtime?.quorum === false ? "no" : "—"}`);
-		lines.push(`${theme.fg("muted", "report")}    ${engine.approved.has(participant.id) ? "approved" : "not approved"}`);
+		const quorumLabel =
+			runtime?.quorumStale === true ? "stale" : runtime?.quorum === true ? "yes" : runtime?.quorum === false ? "no" : "—";
+		lines.push(`${theme.fg("muted", "quorum")}    ${quorumLabel}`);
+		const reportLabel = engine.approved.has(participant.id)
+			? "approved"
+			: runtime?.approvalStale === true
+				? "stale"
+				: "not approved";
+		lines.push(`${theme.fg("muted", "report")}    ${reportLabel}`);
+		if (runtime?.quorumStaleReason) lines.push(theme.fg("warning", `stale: ${runtime.quorumStaleReason}`));
+		if (runtime?.approvalStaleReason) lines.push(theme.fg("warning", `stale: ${runtime.approvalStaleReason}`));
 		lines.push(`${theme.fg("muted", "tools")}     ${participant.tools?.length ? participant.tools.join(", ") : "none"}`);
 		lines.push("");
 		lines.push(`${theme.fg("muted", "turns")}     ${runtime?.usage.turns ?? 0}`);

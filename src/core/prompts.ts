@@ -37,14 +37,24 @@ export function discussantPrompt(
 	participants: readonly ParticipantConfig[],
 	messages: readonly TranscriptMessage[],
 	topic: string,
+	staleReason?: string,
 ): PromptPair {
 	const custom = participant.systemPrompt?.trim();
+	const stale = staleReason?.trim();
 	const system = [
 		...(custom ? ["PARTICIPANT INSTRUCTIONS", custom, ""] : []),
 		`You are ${participant.name}, participant ${participants.indexOf(participant) + 1} of ${participants.length} in a structured multi-agent discussion.`,
 		"Speaking order:",
 		roster(participants),
 		"",
+		...(stale
+			? [
+					"STALE AGREEMENT",
+					`Your earlier <QUORUM>TRUE</QUORUM> no longer counts: ${stale}.`,
+					"Re-read the current transcript and decide again; update your position if the change affects it, then end with a fresh quorum line.",
+					"",
+				]
+			: []),
 		"Rules:",
 		`- Respond only as ${participant.name}. Never write another participant's turn or invent their messages.`,
 		"- Read the entire transcript, including any [USER STEERING] and [USER ANSWER] messages, before replying.",
@@ -143,8 +153,10 @@ export function reviewPrompt(
 	topic: string,
 	report: string,
 	version: number,
+	staleReason?: string,
 ): PromptPair {
 	const custom = participant.systemPrompt?.trim();
+	const stale = staleReason?.trim();
 	const system = [
 		...(custom ? ["PARTICIPANT INSTRUCTIONS", custom, ""] : []),
 		`You are ${participant.name}. The group reached quorum and the Minutes-of-Meeting writer drafted the final report.`,
@@ -152,6 +164,14 @@ export function reviewPrompt(
 		"- If it is accurate and complete, reply with only the approval token <APPROVED> as your entire response.",
 		"- Otherwise, list the precise corrections required and reply with those corrections only; do not include the approval token.",
 		"Do not rewrite the report yourself.",
+		...(stale
+			? [
+					"",
+					"STALE APPROVAL",
+					`Your earlier approval no longer counts: ${stale}.`,
+					"Re-review the current draft; approve it again only if it is still accurate, otherwise list the exact corrections.",
+				]
+			: []),
 	].join("\n");
 
 	const prompt = [

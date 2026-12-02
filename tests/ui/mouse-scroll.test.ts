@@ -504,6 +504,30 @@ describe("golden screens", () => {
 		await checkGolden("roster-costs-96", rendered);
 	});
 
+	test("roster shows stale quorum and approval states", async () => {
+		const { screen, engine } = makeFixture();
+		engine.current = null;
+		engine.partial = "";
+		const adaState = engine.runtime.get("ada");
+		if (adaState) {
+			adaState.status = "idle";
+			adaState.approved = false;
+			adaState.approvalStale = true;
+			adaState.approvalStaleReason = "Bob requested corrections after your approval";
+		}
+		const bobState = engine.runtime.get("bob");
+		if (bobState) {
+			bobState.quorum = null;
+			bobState.quorumStale = true;
+			bobState.quorumStaleReason = "a steer was added after your vote";
+		}
+		const rendered = screen.render(WIDTH);
+		const text = plain(rendered);
+		expect(text).toContain("stale report");
+		expect(text).toContain("stale Q");
+		await checkGolden("roster-stale", rendered);
+	});
+
 	test("overlay notes pane after wheel-down", async () => {
 		const { screen } = makeFixture();
 		screen.handleInput(CTRL_N);
