@@ -85,4 +85,39 @@ describe("ApprovalBroker", () => {
 		expect(broker.pending()).toBeNull();
 		expect(changes).toBe(0);
 	});
+
+	test("bypasses approval while the guard is disabled and resumes prompting when enabled", async () => {
+		const broker = new ApprovalBroker();
+		let changes = 0;
+		broker.subscribe(() => {
+			changes++;
+		});
+		expect(broker.guardEnabled()).toBe(true);
+
+		broker.setGuard(false);
+		expect(broker.guardEnabled()).toBe(false);
+		expect(changes).toBe(1);
+		expect(await broker.request(REQUEST, new AbortController().signal)).toBe("once");
+		expect(broker.pending()).toBeNull();
+
+		broker.setGuard(false);
+		expect(changes).toBe(1);
+
+		broker.setGuard(true);
+		expect(broker.guardEnabled()).toBe(true);
+		expect(changes).toBe(2);
+		const pending = broker.request(REQUEST, new AbortController().signal);
+		expect(broker.pending()).toEqual(REQUEST);
+		broker.resolve("deny");
+		expect(await pending).toBe("deny");
+	});
+
+	test("a disabled guard still denies an already-aborted request", async () => {
+		const broker = new ApprovalBroker();
+		broker.setGuard(false);
+		const controller = new AbortController();
+		controller.abort();
+
+		expect(await broker.request(REQUEST, controller.signal)).toBe("deny");
+	});
 });

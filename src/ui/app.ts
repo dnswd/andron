@@ -266,6 +266,7 @@ export class App implements Component {
 	}
 
 	async #resetTools(): Promise<void> {
+		this.#approval.setGuard(true);
 		await Promise.all(this.#tools.map((tool) => tool.resetSession?.()));
 	}
 

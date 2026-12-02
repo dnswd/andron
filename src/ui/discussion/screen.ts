@@ -292,6 +292,10 @@ export class DiscussionScreen implements Component {
 			void this.#export();
 			return;
 		}
+		if (matchesKey(data, "alt+g")) {
+			this.#toggleShellGuard();
+			return;
+		}
 		if (
 			matchesKey(data, "pageUp") ||
 			matchesKey(data, "pageDown") ||
@@ -576,6 +580,20 @@ export class DiscussionScreen implements Component {
 		this.#ui.requestRender();
 	}
 
+	#toggleShellGuard(): void {
+		const approval = this.#approval;
+		if (!approval) return;
+		const enabled = !approval.guardEnabled();
+		approval.setGuard(enabled);
+		this.#setFlash(
+			enabled
+				? "Shell guard enabled: host commands require approval again."
+				: "Shell guard disabled: host commands run without approval.",
+			!enabled,
+		);
+		this.#ui.requestRender();
+	}
+
 	#setFlash(text: string, error: boolean): void {
 		this.#flash = { text, error };
 		clearTimeout(this.#flashTimer);
@@ -665,6 +683,7 @@ export class DiscussionScreen implements Component {
 			theme.fg("muted", `quorum ${quorum}/${this.#config.participants.length}`),
 		];
 		if (engine.reportVersion > 0) left.push(theme.fg("muted", `report v${engine.reportVersion}`));
+		if (this.#approval && !this.#approval.guardEnabled()) left.push(theme.fg("warning", "shell guard OFF"));
 		const right = theme.fg(
 			"dim",
 			`${humanDuration(engine.elapsedMs)} · ${humanTokens(usage.total)} tok · ${humanCost(usage.cost)}`,
@@ -990,6 +1009,7 @@ export class DiscussionScreen implements Component {
 	#renderHints(width: number): string {
 		const pairs: Array<readonly [string, string]> = [
 			["tab", "roster"],
+			["alt+g", "guard"],
 			["pgup/pgdn", "scroll"],
 			["ctrl+t", "log"],
 			["ctrl+n", "minutes"],

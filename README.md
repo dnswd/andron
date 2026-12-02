@@ -98,6 +98,7 @@ Keys:
 | `ctrl+t` | Per-speaker agent log (reasoning + full output, including MoM history) |
 | `ctrl+r` | Report pane (opens automatically on completion) |
 | `ctrl+g` | Selected participant details |
+| `alt+g` | Toggle the shell approval guard for this session (host commands run without approval while off) |
 | `ctrl+s` | Export the session to `./andron-<topic>-<timestamp>.md` |
 | `ctrl+q` | Stop/quit confirmation |
 | `ctrl+c` | Stop and quit immediately |
@@ -116,7 +117,7 @@ Within one turn, tool calls execute in a loop until the model stops calling them
 
 The working directory is workspace-relative and confined; absolute paths, traversal, and symlink escapes are rejected. Commands default to a 30 s timeout (100 ms minimum, 5 min maximum), each output stream is capped at 64 KiB with an explicit truncation marker, and a non-zero exit is a normal result. Timeout or abort terminates the whole process group (SIGTERM, then SIGKILL), so no child process is left running. Only POSIX shells are supported.
 
-Before running an unapproved command, the discussion screen shows the exact command, cwd, and timeout and asks for approval: `a` allows once, `s` allows that exact command in that cwd for this session, and `d`/`esc` denies it; `ctrl+c` stops and quits. Denial returns a tool error and never spawns a process.
+Before running an unapproved command, the discussion screen shows the exact command, cwd, and timeout and asks for approval: `a` allows once, `s` allows that exact command in that cwd for this session, and `d`/`esc` denies it; `ctrl+c` stops and quits. Denial returns a tool error and never spawns a process. `alt+g` toggles the guard for the current session: while it is off, unapproved host commands run without prompting and the header shows `shell guard OFF`; each new or resumed session starts with the guard on.
 
 Set `ANDRON_CDP_URL` (for example `http://127.0.0.1:9222`) to expose the `browser` tool in the setup picker. Attach-only: andron does not launch Chromium; start Chrome/Chromium yourself with `--remote-debugging-port=9222` or point at another DevTools endpoint. Each agent (every participant and the Minutes writer) gets its own tab per session, created lazily on that agent's first browser call and reused on later turns; one agent navigating, clicking, or evaluating cannot change another agent's tab. The tool supports `navigate` (waits for `document.readyState`, then returns a compact URL/title/innerText snapshot), `snapshot`, `click`, `type`, and `eval`. Screenshots and downloads are not supported in this build. Results are text-only and size-capped.
 

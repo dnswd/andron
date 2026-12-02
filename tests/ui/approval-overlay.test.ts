@@ -1,7 +1,7 @@
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { initThemeSync, type TUI } from "@oh-my-pi/pi-tui";
+import { DEFAULT_SPINNER_INTERVAL_MS, initThemeSync, setSpinnerInterval, type TUI } from "@oh-my-pi/pi-tui";
 import { DiscussionEngine } from "../../src/core/engine.ts";
 import type { TurnRunner } from "../../src/core/turn-runner.ts";
 import { DEFAULT_SETTINGS, type SessionConfig } from "../../src/core/types.ts";
@@ -117,6 +117,11 @@ async function requestApproval(fixture: Fixture) {
 
 beforeAll(() => {
 	initThemeSync("unicode", false, "dark", "dark");
+	setSpinnerInterval(0);
+});
+
+afterAll(() => {
+	setSpinnerInterval(DEFAULT_SPINNER_INTERVAL_MS);
 });
 
 afterEach(() => {
@@ -226,5 +231,23 @@ describe("approval overlay", () => {
 		fixture.screen.dispose();
 		fixture.broker.request(APPROVAL, new AbortController().signal);
 		expect(fixture.tui.renders).toBe(before + 2);
+	});
+
+	test("toggles the shell guard with alt+g and shows it in the header", async () => {
+		const fixture = makeFixture();
+		fixture.screen.handleInput("\x1bg");
+		const rendered = fixture.screen.render(WIDTH);
+		const text = plain(rendered);
+
+		expect(fixture.broker.guardEnabled()).toBe(false);
+		expect(text).toContain("shell guard OFF");
+		expect(text).toContain("Shell guard disabled");
+		await checkGolden("guard-off", rendered);
+
+		fixture.screen.handleInput("\x1bg");
+		const back = plain(fixture.screen.render(WIDTH));
+		expect(fixture.broker.guardEnabled()).toBe(true);
+		expect(back).not.toContain("shell guard OFF");
+		expect(back).toContain("Shell guard enabled");
 	});
 });

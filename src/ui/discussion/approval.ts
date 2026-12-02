@@ -20,8 +20,22 @@ function cloneRequest(request: ShellApprovalRequest): ShellApprovalRequest {
 export class ApprovalBroker {
 	#pending: PendingApproval | null = null;
 	#listeners = new Set<Listener>();
+	#guard = true;
+
+	/** Whether unapproved host commands still prompt. Disabling it allows every command. */
+	guardEnabled(): boolean {
+		return this.#guard;
+	}
+
+	/** Turn the shell approval guard on or off for the rest of the session. */
+	setGuard(enabled: boolean): void {
+		if (this.#guard === enabled) return;
+		this.#guard = enabled;
+		this.#notify();
+	}
 
 	request(request: ShellApprovalRequest, signal: AbortSignal): Promise<ShellApprovalDecision> {
+		if (!this.#guard) return signal.aborted ? Promise.resolve("deny") : Promise.resolve("once");
 		if (this.#pending || signal.aborted) return Promise.resolve("deny");
 		const outcome = Promise.withResolvers<ShellApprovalDecision>();
 		const pending: PendingApproval = {

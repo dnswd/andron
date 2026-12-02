@@ -1,0 +1,24 @@
+◈ ANDRON · ⠋ discussion · round 1 · quorum 0/1 · shell guard OFF                   00:00 · 0 tok · —
+  Approval fixture
+── PARTICIPANTS ────────────────│Waiting for the first response…
+0/1 quorum · 0 tok              │
+ ○ Ada                          │Type below to steer at any time. Tab focuses the participant roste…
+    model-1 · low               │
+    0 tok · —                   │
+                                │
+── MINUTES ─────────────────────│
+    not assigned                │
+                                │
+tab roster · ctrl+n notes · ctr…│
+                                │
+                                │
+                                │
+                                │
+                                │
+                                │
+                                │
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+╰─ _pi:c▏                                          Steer the discussion…  enter sends · ctrl+j newline ─╯
+  Shell guard disabled: host commands run without approval.
+tab roster · alt+g guard · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r report · ctrl+s …
+<<<END>>>
