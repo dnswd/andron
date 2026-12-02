@@ -129,7 +129,10 @@ export interface PiTurnRunnerOptions {
 	retryDelayMs?: number;
 	/** Per-tool execution timeout; a timeout becomes a tool error result. */
 	toolTimeoutMs?: number;
-	/** Global turn timeout across all model requests/tools; expiry fails the turn. */
+	/**
+	 * Optional wall-clock cap across all model requests and tools; expiry fails
+	 * the turn. Disabled by default (0) so a long tool turn is never interrupted.
+	 */
 	turnTimeoutMs?: number;
 	/** Transport override for tests; defaults to pi-ai's streamSimple. */
 	stream?: StreamFunction;
@@ -184,7 +187,7 @@ export class PiTurnRunner implements TurnRunner {
 		this.#retryDelayMs = options.retryDelayMs ?? 900;
 		this.#stream = options.stream ?? streamSimple;
 		this.#toolTimeoutMs = options.toolTimeoutMs ?? 30_000;
-		this.#turnTimeoutMs = options.turnTimeoutMs ?? 600_000;
+		this.#turnTimeoutMs = options.turnTimeoutMs ?? 0;
 		this.#stallThinkingTokens = options.stallThinkingTokens ?? DEFAULT_STALL_THINKING_TOKENS;
 		this.#maxStallNudges = options.maxStallNudges ?? DEFAULT_MAX_STALL_NUDGES;
 		for (const tool of options.tools ?? []) this.#tools.set(tool.name, tool);
@@ -237,13 +240,17 @@ export class PiTurnRunner implements TurnRunner {
 		const usage = emptyUsage();
 		const records: ToolCallRecord[] = [];
 		const turnController = new AbortController();
-		// The turn timeout spans every model request and tool execution; per-tool
-		// timeouts below are converted into tool error results instead.
+		// Optional wall-clock cap. Disabled by default so a long but productive
+		// tool turn is never interrupted; per-tool timeouts already return tool
+		// error results and let the turn continue.
 		let timedOut = false;
-		const turnTimer = setTimeout(() => {
-			timedOut = true;
-			turnController.abort();
-		}, this.#turnTimeoutMs);
+		const turnTimer =
+			this.#turnTimeoutMs > 0
+				? setTimeout(() => {
+						timedOut = true;
+						turnController.abort();
+					}, this.#turnTimeoutMs)
+				: undefined;
 		const onExternalAbort = () => turnController.abort();
 		request.signal.addEventListener("abort", onExternalAbort, { once: true });
 		const terminal = (): TurnResult | null => {

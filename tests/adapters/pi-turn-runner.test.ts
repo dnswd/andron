@@ -259,8 +259,8 @@ describe("PiTurnRunner", () => {
 				}),
 			);
 			await firstErrorSeen.promise;
-			for (let tick = 0; tick < 100 && vi.getTimerCount() < 2; tick++) await Promise.resolve();
-			expect(vi.getTimerCount()).toBe(2);
+			for (let tick = 0; tick < 100 && vi.getTimerCount() < 1; tick++) await Promise.resolve();
+			expect(vi.getTimerCount()).toBe(1);
 
 			controller.abort();
 
