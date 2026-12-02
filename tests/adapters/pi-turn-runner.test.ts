@@ -533,7 +533,7 @@ describe("PiTurnRunner", () => {
 		});
 	});
 
-	test("caps the tool-call loop", async () => {
+	test("keeps executing tools past the old step cap until the model yields", async () => {
 		let executions = 0;
 		let requestCount = 0;
 		const tool = toolSpec("lookup", async () => {
@@ -542,6 +542,7 @@ describe("PiTurnRunner", () => {
 		});
 		const stream: StreamFunction = () => {
 			requestCount++;
+			if (requestCount > 10) return streamOf([textDone("FINAL")]);
 			const call = toolCall(`call-${requestCount}`, "lookup", {});
 			return streamOf([{ type: "toolcall_end", contentIndex: 0, toolCall: call, partial: assistant() }, toolDone([call])]);
 		};
@@ -549,8 +550,10 @@ describe("PiTurnRunner", () => {
 
 		const result = await runner.run(request({ tools: [tool] }));
 
-		expect(result).toEqual({ status: "error", error: "Tool step limit (8) reached before a final response" });
-		expect(executions).toBe(8);
+		if (result.status !== "ok") throw new Error(`unexpected ${result.status}`);
+		expect(result.text).toBe("FINAL");
+		expect(executions).toBe(10);
+		expect(requestCount).toBe(11);
 	});
 
 	test("queues a reminder for the next request without interrupting the stall", async () => {

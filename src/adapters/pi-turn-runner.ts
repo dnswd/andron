@@ -28,7 +28,6 @@ const REASONING_EFFORT: Record<Exclude<ThinkingLevel, "off">, Effort> = {
 	max: Effort.Max,
 };
 
-export const MAX_TOOL_STEPS = 8;
 export const MAX_TOOL_PREVIEW = 4096;
 /** Estimated reasoning tokens in one uninterrupted thinking run before a stall nudge. */
 export const DEFAULT_STALL_THINKING_TOKENS = 8192;
@@ -168,7 +167,7 @@ type RequestOutcome =
  * tool-call loop.
  *
  * Each model request retries once on transport failure; tools execute between
- * requests until the model stops calling them or the step cap is reached.
+ * requests until the model stops calling them (bounded only by the turn timeout).
  */
 export class PiTurnRunner implements TurnRunner {
 	#registry: ModelRegistry;
@@ -258,7 +257,6 @@ export class PiTurnRunner implements TurnRunner {
 				turnController.abort();
 				return { status: "aborted" };
 			}
-			let step = 0;
 			// Reminders are queued per turn and delivered on the next request;
 			// the guard nudges rather than interrupting the model.
 			let stallNudgesLeft = this.#maxStallNudges;
@@ -282,9 +280,6 @@ export class PiTurnRunner implements TurnRunner {
 						usage,
 						...(records.length > 0 ? { toolCalls: records } : {}),
 					};
-				}
-				if (step === MAX_TOOL_STEPS) {
-					return { status: "error", error: `Tool step limit (${MAX_TOOL_STEPS}) reached before a final response` };
 				}
 				if (!outcome.assistant) {
 					return { status: "error", error: "Model returned tool calls without an assistant message" };
@@ -373,7 +368,6 @@ export class PiTurnRunner implements TurnRunner {
 					stallNudgesLeft -= 1;
 					messages.push(stallReminder(outcome.stalledReason, piTools !== undefined && piTools.length > 0));
 				}
-				step++;
 			}
 		} finally {
 			clearTimeout(turnTimer);
