@@ -124,18 +124,21 @@ function legacyMomLogLines(engine: DiscussionEngine, width: number): string[] {
 /** Tail of the currently generating speaker's log. */
 export function liveLogLines(engine: DiscussionEngine, width: number): string[] {
 	const kind = engine.current?.kind ?? "discussion";
-	const hasText = engine.partial.length > 0;
 	const lines = [
 		truncateToWidth(
-			`${theme.fg("accent", spinnerGlyph())} ${theme.fg("muted", `live · ${MESSAGE_KIND_LABELS[kind] ?? kind}`)} ${theme.fg("dim", hasText ? "responding" : "thinking…")}`,
+			`${theme.fg("accent", spinnerGlyph())} ${theme.fg("muted", `live · ${MESSAGE_KIND_LABELS[kind] ?? kind}`)} ${theme.fg("dim", engine.partial.length > 0 ? "responding" : "thinking…")}`,
 			width,
 		),
 	];
-	if (engine.partialThinking) lines.push(...reasoningBody(engine.partialThinking, width));
-	for (const call of engine.liveToolCalls) lines.push(...logToolCallLines(call, width));
-	if (hasText) {
-		const markdown = new Markdown(`${engine.partial}▌`, 2, 0, getMarkdownTheme()).render(width);
-		lines.push(...markdown.map((line) => truncateToWidth(line, width)));
+	for (const block of engine.liveTurnBlocks) {
+		if (block.kind === "thinking") {
+			lines.push(...reasoningBody(block.text, width));
+		} else if (block.kind === "tool") {
+			lines.push(...logToolCallLines(block.call, width));
+		} else if (block.text) {
+			const markdown = new Markdown(block.text, 2, 0, getMarkdownTheme()).render(width);
+			lines.push(...markdown.map((line) => truncateToWidth(line, width)));
+		}
 	}
 	lines.push("");
 	return lines;

@@ -213,23 +213,33 @@ describe("tool visibility", () => {
 		await checkGolden("live-tools", rendered);
 	});
 
-	test("live tail shows only the active tool, not the completed log", async () => {
+	test("live tail renders thinking, tools, and text in event order", async () => {
 		const engine = makeEngine();
 		engine.messages = [];
 		engine.current = { participantId: "ada", kind: "discussion" };
-		engine.partial = "";
-		engine.liveToolCalls = [
-			{ id: "done-1", name: "read", input: { path: "OLD_ONE.txt" }, startedAt: 1, endedAt: 2, output: "old one" },
-			{ id: "done-2", name: "read", input: { path: "OLD_TWO.txt" }, startedAt: 3, endedAt: 4, output: "old two" },
-			{ id: "active", name: "read", input: { path: "ACTIVE.txt" }, startedAt: 5 },
+		engine.partial = "STREAMED_TEXT";
+		engine.liveBlocks = [
+			{ kind: "thinking", text: "FIRST_THINKING" },
+			{
+				kind: "tool",
+				call: { id: "t1", name: "read", input: { path: "FIRST_TOOL.txt" }, startedAt: 1, endedAt: 2, output: "x" },
+			},
+			{ kind: "thinking", text: "SECOND_THINKING" },
+			{ kind: "text", text: "STREAMED_TEXT" },
 		];
 		const { screen } = makeFixture(engine);
-		const text = plain(screen.render(WIDTH));
+		const rendered = screen.render(WIDTH);
+		const text = plain(rendered);
 
-		expect(text).toContain("ACTIVE.txt");
-		expect(text).toContain("running…");
-		expect(text).not.toContain("OLD_ONE.txt");
-		expect(text).not.toContain("OLD_TWO.txt");
+		const firstThinking = text.indexOf("FIRST_THINKING");
+		const firstTool = text.indexOf("FIRST_TOOL.txt");
+		const secondThinking = text.indexOf("SECOND_THINKING");
+		const streamed = text.indexOf("STREAMED_TEXT");
+		expect(firstThinking).toBeGreaterThan(-1);
+		expect(firstThinking).toBeLessThan(firstTool);
+		expect(firstTool).toBeLessThan(secondThinking);
+		expect(secondThinking).toBeLessThan(streamed);
+		await checkGolden("live-interleaved", rendered);
 	});
 
 	test("live agent log tail shows the running tool", () => {

@@ -493,6 +493,41 @@ describe("DiscussionEngine", () => {
 		expect(adaMessage?.toolCalls?.[0]).toMatchObject({ id: "live", name: "read", output: "DATA" });
 	});
 
+	test("orders the live turn as thinking, tool, thinking, text", async () => {
+		const holder: { engine?: DiscussionEngine } = {};
+		const running: ToolCallRecord = { id: "live-ordered", name: "read", input: { path: "a" }, startedAt: 1 };
+		const done: ToolCallRecord = { ...running, endedAt: 2, output: "DATA" };
+		let seen: string[] = [];
+		const runner: TurnRunner = {
+			async run(request) {
+				request.onThinking("T1");
+				request.onToolStart?.({ ...running });
+				request.onToolEnd?.({ ...done });
+				request.onThinking("T2");
+				request.onDelta("D1");
+				seen =
+					holder.engine?.liveBlocks.map((block) =>
+						block.kind === "tool" ? `tool:${block.call.id}` : `${block.kind}:${block.text}`,
+					) ?? [];
+				holder.engine?.stop();
+				return {
+					status: "ok",
+					text: "D1\n<QUORUM>TRUE</QUORUM>",
+					thinking: "T1T2",
+					usage: { input: 1, output: 1, totalTokens: 2, cost: 0 },
+				};
+			},
+			effectiveThinking: (_provider, _modelId, requested) => requested,
+		};
+		const engine = createEngine(config(), runner);
+		holder.engine = engine;
+
+		await engine.start();
+
+		expect(seen).toEqual(["thinking:T1", "tool:live-ordered", "thinking:T2", "text:D1"]);
+		expect(engine.liveBlocks).toEqual([]);
+	});
+
 	test("clears live tool state when the turn is aborted", async () => {
 		const runner = new AbortDuringToolRunner();
 		const engine = createEngine(

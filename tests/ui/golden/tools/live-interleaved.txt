@@ -1,0 +1,25 @@
+◈ ANDRON · ⠋ discussion · round 2 · quorum 1/2                           1:02:03 · 150 tok · $0.0010
+  Tool visibility fixture
+── PARTICIPANTS ────────────────│⠋ Ada responding
+1/2 quorum · 150 tok            │  ✻ thinking · 14 chars · private
+▸⠋ Ada  Q                       │  FIRST_THINKING
+    model-1 · low               │⚙ read · ok · 1ms {"path":"FIRST_TOOL.txt"}
+    150 tok · $0.0010           │  ✻ thinking · 15 chars · private
+ ○ Bob                          │  SECOND_THINKING
+    model-2 · off               │ STREAMED_TEXT▌
+    0 tok · —                   │
+                                │
+── MINUTES ─────────────────────│
+○ Minutes                       │
+    fixture/model-mom · waiting │
+    0 tok · —                   │
+                                │
+tab roster · ctrl+n notes · ctr…│
+                                │
+                                │
+                                │
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+╰─ _pi:c▏                                          Steer the discussion…  enter sends · ctrl+j newline ─╯
+
+tab roster · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r report · ctrl+s export · ctrl+…
+<<<END>>>

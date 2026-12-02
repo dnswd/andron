@@ -165,8 +165,7 @@ export class DiscussionScreen implements Component {
 	#thoughtsSpeakerId: string | null = null;
 	#thoughtsCache: { key: string; lines: readonly string[] } | null = null;
 	#blockCache = new Map<number, { width: number; lines: string[] }>();
-	#partialCache: { key: string; lines: string[] } | null = null;
-	#liveThinkingCache: { key: string; lines: string[] } | null = null;
+	#liveBlockCache = new Map<string, string[]>();
 	#transcriptCache: { key: string; lines: string[] } | null = null;
 	#overlayCache: { key: string; lines: readonly string[] } | null = null;
 	#flash: { text: string; error: boolean } | null = null;
@@ -883,7 +882,7 @@ export class DiscussionScreen implements Component {
 		const liveTools = this.#engine.liveToolCalls
 			.map((call) => `${call.id}:${call.endedAt ?? "running"}:${call.output?.length ?? 0}:${call.error?.length ?? 0}`)
 			.join(",");
-		const key = `${width}:${this.#engine.messages.length}:${this.#engine.partial.length}:${this.#engine.current?.participantId ?? ""}:${this.#engine.partialThinking.length}:${this.#engine.reportVersion}:${liveTools}`;
+		const key = `${width}:${this.#engine.messages.length}:${this.#engine.liveBlocks.length}:${this.#engine.partial.length}:${this.#engine.current?.participantId ?? ""}:${this.#engine.partialThinking.length}:${this.#engine.reportVersion}:${liveTools}`;
 		if (!this.#transcriptCache || this.#transcriptCache.key !== key) {
 			const lines = this.#composeTranscript(width);
 			this.#transcriptCache = { key, lines };
@@ -891,6 +890,16 @@ export class DiscussionScreen implements Component {
 		}
 		this.#scroll.setHeight(height);
 		return this.#scroll.render(width).map((line) => truncateToWidth(line, width));
+	}
+
+	/** Renders a live block once per width/content; keeps streaming recomposes cheap. */
+	#liveBlockLines(key: string, render: () => string[]): string[] {
+		const cached = this.#liveBlockCache.get(key);
+		if (cached) return cached;
+		const lines = render();
+		if (this.#liveBlockCache.size > 128) this.#liveBlockCache.clear();
+		this.#liveBlockCache.set(key, lines);
+		return lines;
 	}
 
 	#composeTranscript(width: number): string[] {
@@ -918,25 +927,25 @@ export class DiscussionScreen implements Component {
 			const hasText = engine.partial.length > 0;
 			const header = `${theme.fg("accent", spinnerGlyph())} ${theme.fg(color, theme.bold(name))} ${theme.fg("muted", hasText ? "responding" : "thinking…")}`;
 			lines.push(truncateToWidth(header, width));
-			if (engine.partialThinking) {
-				const thinkingKey = `${width}:${engine.partialThinking}`;
-				if (!this.#liveThinkingCache || this.#liveThinkingCache.key !== thinkingKey) {
-					this.#liveThinkingCache = { key: thinkingKey, lines: thinkingLines(engine.partialThinking, width) };
+			const blocks = engine.liveTurnBlocks;
+			for (const [index, block] of blocks.entries()) {
+				if (block.kind === "thinking") {
+					lines.push(
+						...this.#liveBlockLines(`thinking:${width}:${block.text}`, () => thinkingLines(block.text, width)),
+					);
+				} else if (block.kind === "tool") {
+					lines.push(...transcriptToolCallLines(block.call, width));
+				} else if (block.text) {
+					const last = index === blocks.length - 1;
+					const key = `text:${width}:${last ? 1 : 0}:${block.text}`;
+					lines.push(
+						...this.#liveBlockLines(key, () =>
+							new Markdown(`${block.text}${last ? "▌" : ""}`, 1, 0, getMarkdownTheme())
+								.render(width)
+								.map((line) => truncateToWidth(line, width)),
+						),
+					);
 				}
-				lines.push(...this.#liveThinkingCache.lines);
-			}
-			// One active tool sits beside the live thinking; completed calls join
-			// the transcript when the turn commits (the agent log keeps the rest).
-			const activeTool =
-				engine.liveToolCalls.findLast((call) => call.endedAt === undefined) ?? engine.liveToolCalls.at(-1);
-			if (activeTool) lines.push(...transcriptToolCallLines(activeTool, width));
-			if (hasText) {
-				const textKey = `${width}:${engine.partial}`;
-				if (!this.#partialCache || this.#partialCache.key !== textKey) {
-					const markdown = new Markdown(`${engine.partial}▌`, 1, 0, getMarkdownTheme()).render(width);
-					this.#partialCache = { key: textKey, lines: markdown.map((line) => truncateToWidth(line, width)) };
-				}
-				lines.push(...this.#partialCache.lines);
 			}
 		}
 		if (lines.length === 0) {

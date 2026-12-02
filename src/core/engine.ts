@@ -76,6 +76,12 @@ type TurnOutcome =
 	| { status: "aborted" }
 	| { status: "error"; error: string; toolCalls?: ToolCallRecord[] };
 
+/** Ordered block of the live turn, so thinking, tool calls, and text render in event order. */
+export type LiveTurnBlock =
+	| { kind: "thinking"; text: string }
+	| { kind: "text"; text: string }
+	| { kind: "tool"; call: ToolCallRecord };
+
 /** Compare reports without treating CRLF or trailing whitespace as changes. */
 function normalizeReportText(text: string): string {
 	return text.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").trimEnd();
@@ -135,6 +141,8 @@ export class DiscussionEngine {
 	partialThinking = "";
 	/** Tool calls observed in the currently active turn (not persisted). */
 	liveToolCalls: ToolCallRecord[] = [];
+	/** Ordered blocks of the currently active turn (live only, never persisted). */
+	liveBlocks: LiveTurnBlock[] = [];
 	startedAt = 0;
 	endedAt: number | null = null;
 	/** Cumulative usage for the Minutes writer across notes, reports, and revisions. */
@@ -401,6 +409,19 @@ export class DiscussionEngine {
 		totals.cost += this.momUsage.cost;
 		totals.turns += this.momUsage.turns;
 		return totals;
+	}
+
+	/**
+	 * Ordered live turn blocks. Falls back to grouped live state for callers
+	 * (fixtures, restored UI paths) that populate the individual live fields.
+	 */
+	get liveTurnBlocks(): readonly LiveTurnBlock[] {
+		if (this.liveBlocks.length > 0) return this.liveBlocks;
+		const blocks: LiveTurnBlock[] = [];
+		if (this.partialThinking) blocks.push({ kind: "thinking", text: this.partialThinking });
+		for (const call of this.liveToolCalls) blocks.push({ kind: "tool", call });
+		if (this.partial) blocks.push({ kind: "text", text: this.partial });
+		return blocks;
 	}
 
 	#isFinished(): boolean {
@@ -1088,6 +1109,7 @@ export class DiscussionEngine {
 		this.partial = "";
 		this.partialThinking = "";
 		this.liveToolCalls = [];
+		this.liveBlocks = [];
 		if (runtime) runtime.status = "thinking";
 		this.#emit({ type: "turn_start", participantId: spec.participantId, kind: spec.kind });
 		const recordedToolCalls = new Set<string>();
@@ -1121,11 +1143,14 @@ export class DiscussionEngine {
 					this.partial = "";
 					this.partialThinking = "";
 					this.liveToolCalls = this.liveToolCalls.filter((call) => call.endedAt !== undefined);
+					// Drop the failed attempt's streamed blocks; keep executed tools.
+					while (this.liveBlocks.length > 0 && this.liveBlocks.at(-1)?.kind !== "tool") this.liveBlocks.pop();
 					if (runtime) runtime.status = "thinking";
 				},
 				onToolStart: (call) => {
 					const snapshot = { ...call };
 					this.liveToolCalls.push(snapshot);
+					this.liveBlocks.push({ kind: "tool", call: { ...snapshot } });
 					this.#emit({ type: "tool_start", call: { ...snapshot } });
 				},
 				onToolEnd: (call) => {
@@ -1133,6 +1158,11 @@ export class DiscussionEngine {
 					const index = this.liveToolCalls.findIndex((entry) => entry.id === snapshot.id);
 					if (index >= 0) this.liveToolCalls[index] = snapshot;
 					else this.liveToolCalls.push(snapshot);
+					const block = this.liveBlocks.findLast(
+						(candidate): candidate is { kind: "tool"; call: ToolCallRecord } =>
+							candidate.kind === "tool" && candidate.call.id === snapshot.id,
+					);
+					if (block) block.call = { ...snapshot };
 					recordToolCalls(call);
 					if (this.phase === "discussion" && call.mutations?.length) {
 						const paths = call.mutations.map((mutation) => mutation.path);
@@ -1145,11 +1175,17 @@ export class DiscussionEngine {
 				},
 				onDelta: (delta) => {
 					this.partial += delta;
+					const last = this.liveBlocks.at(-1);
+					if (last?.kind === "text") last.text += delta;
+					else this.liveBlocks.push({ kind: "text", text: delta });
 					if (runtime) runtime.status = "speaking";
 					this.#emit({ type: "delta", participantId: spec.participantId, kind: spec.kind, delta });
 				},
 				onThinking: (delta) => {
 					this.partialThinking += delta;
+					const last = this.liveBlocks.at(-1);
+					if (last?.kind === "thinking") last.text += delta;
+					else this.liveBlocks.push({ kind: "thinking", text: delta });
 					if (runtime) runtime.status = "thinking";
 				},
 			});
@@ -1183,6 +1219,7 @@ export class DiscussionEngine {
 			this.partial = "";
 			this.partialThinking = "";
 			this.liveToolCalls = [];
+			this.liveBlocks = [];
 			if (runtime && runtime.status !== "error") runtime.status = "idle";
 			this.#emit({ type: "turn_end", participantId: spec.participantId, kind: spec.kind });
 		}
