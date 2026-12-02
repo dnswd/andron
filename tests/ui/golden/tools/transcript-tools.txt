@@ -7,16 +7,16 @@
     150 tok · $0.0010           │  ✻ thinking · 16 chars · private
  ○ Bob                          │  PRIVATE_THINKING
     model-2 · off               │⚙ read · ok · 12ms {"path":"src/core/engine.ts","apiKey":"[redacte…
-    0 tok · —                   │  line one
-                                │  line two
-── MINUTES ─────────────────────│  line three
-○ Minutes                       │  …
-    fixture/model-mom · waiting │⚙ read · error · 1ms {"path":"missing.txt"}
-    0 tok · —                   │  ENOENT: missing.txt
+    0 tok · —                   │⚙ read · error · 1ms {"path":"missing.txt"}
                                 │ ANSWER_AFTER_TOOLS
+── MINUTES ─────────────────────│
+○ Minutes                       │Bob · discussion · 14:02
+    fixture/model-mom · waiting │ Bob response
+    0 tok · —                   │
+                                │
 tab roster · ctrl+n notes · ctr…│
-                                │Bob · discussion · 14:02
-                                │ Bob response
+                                │
+                                │
                                 │
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 ╰─ _pi:c▏                                          Steer the discussion…  enter sends · ctrl+j newline ─╯

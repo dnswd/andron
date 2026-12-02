@@ -174,8 +174,9 @@ describe("tool visibility", () => {
 		expect(text).toContain("⚙ read");
 		expect(text).toContain("ok · 12ms");
 		expect(text).toContain("error · 1ms");
-		expect(text).toContain("line one");
-		expect(text).toContain("ENOENT: missing.txt");
+		// Collapsed like OMP: no output preview in the transcript.
+		expect(text).not.toContain("line one");
+		expect(text).not.toContain("ENOENT: missing.txt");
 		expect(text).not.toContain("SECRET_KEY");
 		expect(text).toContain("[redacte");
 		await checkGolden("transcript-tools", rendered);
@@ -207,9 +208,28 @@ describe("tool visibility", () => {
 		const text = plain(rendered);
 
 		expect(text).toContain("running…");
-		expect(text).toContain("waiting for result…");
+		expect(text).not.toContain("waiting for result…");
 		expect(text).toContain("Streaming answer");
 		await checkGolden("live-tools", rendered);
+	});
+
+	test("live tail shows only the active tool, not the completed log", async () => {
+		const engine = makeEngine();
+		engine.messages = [];
+		engine.current = { participantId: "ada", kind: "discussion" };
+		engine.partial = "";
+		engine.liveToolCalls = [
+			{ id: "done-1", name: "read", input: { path: "OLD_ONE.txt" }, startedAt: 1, endedAt: 2, output: "old one" },
+			{ id: "done-2", name: "read", input: { path: "OLD_TWO.txt" }, startedAt: 3, endedAt: 4, output: "old two" },
+			{ id: "active", name: "read", input: { path: "ACTIVE.txt" }, startedAt: 5 },
+		];
+		const { screen } = makeFixture(engine);
+		const text = plain(screen.render(WIDTH));
+
+		expect(text).toContain("ACTIVE.txt");
+		expect(text).toContain("running…");
+		expect(text).not.toContain("OLD_ONE.txt");
+		expect(text).not.toContain("OLD_TWO.txt");
 	});
 
 	test("live agent log tail shows the running tool", () => {

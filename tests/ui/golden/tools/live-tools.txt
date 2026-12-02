@@ -1,23 +1,23 @@
 ◈ ANDRON · ⠋ discussion · round 2 · quorum 1/2                           1:02:03 · 150 tok · $0.0010
   Tool visibility fixture
-── PARTICIPANTS ────────────────│  ✻ thinking · 16 chars · private
-1/2 quorum · 150 tok            │  PRIVATE_THINKING
-▸⠋ Ada  Q                       │⚙ read · ok · 12ms {"path":"src/core/engine.ts","apiKey":"[redacte…
-    model-1 · low               │  line one
-    150 tok · $0.0010           │  line two
- ○ Bob                          │  line three
-    model-2 · off               │  …
+── PARTICIPANTS ────────────────│You · discussion · 14:02
+1/2 quorum · 150 tok            │ TOPIC
+▸⠋ Ada  Q                       │
+    model-1 · low               │Ada · discussion · 14:02 · 2 tools
+    150 tok · $0.0010           │  ✻ thinking · 16 chars · private
+ ○ Bob                          │  PRIVATE_THINKING
+    model-2 · off               │⚙ read · ok · 12ms {"path":"src/core/engine.ts","apiKey":"[redacte…
     0 tok · —                   │⚙ read · error · 1ms {"path":"missing.txt"}
-                                │  ENOENT: missing.txt
-── MINUTES ─────────────────────│ ANSWER_AFTER_TOOLS
-○ Minutes                       │
-    fixture/model-mom · waiting │Bob · discussion · 14:02
-    0 tok · —                   │ Bob response
-                                │
-tab roster · ctrl+n notes · ctr…│⠋ Ada responding
-                                │⚙ read · running… {"path":"huge.txt"}
-                                │  waiting for result…
+                                │ ANSWER_AFTER_TOOLS
+── MINUTES ─────────────────────│
+○ Minutes                       │Bob · discussion · 14:02
+    fixture/model-mom · waiting │ Bob response
+    0 tok · —                   │
+                                │⠋ Ada responding
+tab roster · ctrl+n notes · ctr…│⚙ read · running… {"path":"huge.txt"}
                                 │ Streaming answer▌
+                                │
+                                │
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 ╰─ _pi:c▏                                          Steer the discussion…  enter sends · ctrl+j newline ─╯
 

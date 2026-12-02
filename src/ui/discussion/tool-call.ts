@@ -23,18 +23,13 @@ function header(record: ToolCallRecord, width: number): string {
 	);
 }
 
-/** Compact transcript block: header plus up to three output/error preview lines. */
+/**
+ * Transcript line for a tool call: one status line, collapsed like OMP's tool
+ * card. The full output stays in the per-speaker agent log and export so a
+ * tool-heavy turn does not fill the transcript.
+ */
 export function transcriptToolCallLines(record: ToolCallRecord, width: number): string[] {
-	const lines = [header(record, width)];
-	const body = record.error ?? record.output;
-	if (body) {
-		for (const line of toolOutputPreview(body, 3, 400).split("\n")) {
-			lines.push(truncateToWidth(theme.fg(record.error ? "error" : "dim", `  ${line}`), width));
-		}
-	} else if (toolStatus(record) === "running") {
-		lines.push(truncateToWidth(theme.fg("dim", "  waiting for result…"), width));
-	}
-	return lines;
+	return [header(record, width)];
 }
 
 /** Detailed agent-log block: wider redacted args and more output. */

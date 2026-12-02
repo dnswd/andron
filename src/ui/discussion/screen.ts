@@ -925,7 +925,11 @@ export class DiscussionScreen implements Component {
 				}
 				lines.push(...this.#liveThinkingCache.lines);
 			}
-			for (const call of engine.liveToolCalls) lines.push(...transcriptToolCallLines(call, width));
+			// One active tool sits beside the live thinking; completed calls join
+			// the transcript when the turn commits (the agent log keeps the rest).
+			const activeTool =
+				engine.liveToolCalls.findLast((call) => call.endedAt === undefined) ?? engine.liveToolCalls.at(-1);
+			if (activeTool) lines.push(...transcriptToolCallLines(activeTool, width));
 			if (hasText) {
 				const textKey = `${width}:${engine.partial}`;
 				if (!this.#partialCache || this.#partialCache.key !== textKey) {
