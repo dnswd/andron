@@ -34,7 +34,11 @@ function createEngine(
 	state?: PersistedSessionState,
 	environment?: EngineEnvironment,
 ): DiscussionEngine {
-	return new DiscussionEngine(sessionConfig, runner, state, environment ?? TEST_ENVIRONMENT);
+	// Existing specs script one result per turn; exercise retries explicitly.
+	return new DiscussionEngine(sessionConfig, runner, state, environment ?? TEST_ENVIRONMENT, undefined, {
+		attempts: 1,
+		delayMs: 0,
+	});
 }
 
 class ScriptedRunner implements TurnRunner {
@@ -972,13 +976,21 @@ describe("DiscussionEngine", () => {
 
 		await engine.start();
 
-		expect(engine.phase).toBe("stopped");
+		expect(engine.phase).toBe("reporting");
+		expect(engine.paused).toBe(true);
 		expect(engine.notes).toBe("NOTES");
 		expect(engine.notesHistory).toHaveLength(1);
 		expect(engine.notesHistory[0]?.toolCalls).toBeUndefined();
 		expect(engine.report).toBe("");
 		expect(engine.reportHistory).toEqual([]);
 		expect(engine.fileMutations).toEqual([]);
+		expect(
+			engine.messages.some(
+				(entry) =>
+					entry.authorName === "System" &&
+					entry.content.includes("could not draft the report after 1 attempts: REPORT_DOWN"),
+			),
+		).toBe(true);
 		expect(engine.writerAttempts).toHaveLength(2);
 		expect(engine.writerAttempts[0]).toMatchObject({ task: "notes", status: "ok" });
 		expect(engine.writerAttempts[1]).toMatchObject({
@@ -996,7 +1008,7 @@ describe("DiscussionEngine", () => {
 		expect(writerRequests).toHaveLength(2);
 	});
 
-	test("writer notes failure preserves empty history and still drafts the report", async () => {
+	test("writer notes failure pauses before reporting", async () => {
 		const noteCall: ToolCallRecord = {
 			id: "notes-failure-call",
 			name: "read",
@@ -1009,20 +1021,19 @@ describe("DiscussionEngine", () => {
 			{ result: ok("ADA\n<QUORUM>TRUE</QUORUM>") },
 			{ result: ok("BOB\n<QUORUM>TRUE</QUORUM>") },
 			{ result: { status: "error", error: "NOTES_DOWN" }, calls: [noteCall] },
-			{ result: ok("REPORT") },
 		]);
 		const engine = createEngine(
 			config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["read"] } }),
 			runner,
 		);
-		engine.subscribe((event) => {
-			if (event.type === "report") engine.stop();
-		});
 
 		await engine.start();
 
+		expect(engine.phase).toBe("discussion");
+		expect(engine.paused).toBe(true);
 		expect(engine.notes).toBe("");
 		expect(engine.notesHistory).toEqual([]);
+		expect(engine.writerAttempts).toHaveLength(1);
 		expect(engine.writerAttempts[0]).toMatchObject({
 			task: "notes",
 			version: 0,
@@ -1030,15 +1041,8 @@ describe("DiscussionEngine", () => {
 			toolCalls: [noteCall],
 			error: "NOTES_DOWN",
 		});
-		expect(engine.writerAttempts[1]).toMatchObject({
-			task: "report",
-			version: 0,
-			resultVersion: 1,
-			status: "ok",
-		});
-		expect(engine.report).toBe("REPORT");
-		expect(engine.reportHistory).toHaveLength(1);
-		expect(engine.reportHistory[0]?.toolCalls).toBeUndefined();
+		expect(engine.report).toBe("");
+		expect(engine.reportHistory).toEqual([]);
 	});
 
 	test("retains notes tool calls when the writer turn throws", async () => {
@@ -1092,7 +1096,8 @@ describe("DiscussionEngine", () => {
 
 		await engine.start();
 
-		expect(engine.phase).toBe("stopped");
+		expect(engine.phase).toBe("reporting");
+		expect(engine.paused).toBe(true);
 		expect(engine.report).toBe("");
 		expect(engine.reportVersion).toBe(0);
 		expect(engine.reportHistory).toEqual([]);
@@ -1355,7 +1360,7 @@ describe("DiscussionEngine", () => {
 		expect(engine.messages.some((entry) => entry.content === "Draft v2 after Ada — +1/−1 lines.")).toBe(true);
 	});
 
-	test("an approval-triggered revision failure keeps the approval and completes", async () => {
+	test("an approval-triggered revision failure keeps the approval and pauses", async () => {
 		const runner = new ScriptedRunner([
 			ok("<QUORUM>TRUE</QUORUM>"),
 			ok("<QUORUM>TRUE</QUORUM>"),
@@ -1374,16 +1379,15 @@ describe("DiscussionEngine", () => {
 
 		await engine.start();
 
-		expect(engine.phase).toBe("completed");
+		expect(engine.phase).toBe("reporting");
+		expect(engine.paused).toBe(true);
 		expect(engine.reportVersion).toBe(1);
 		expect(engine.reportHistory).toHaveLength(1);
 		expect([...engine.approved].sort()).toEqual(["ada", "bob"]);
 		expect(
-			engine.messages.some(
-				(entry) => entry.content === "Verification after Bob's approval failed — no changes.",
-			),
+			engine.messages.some((entry) => entry.content.includes("could not verify the report after 1 attempts")),
 		).toBe(true);
-		expect(warnings.some((text) => text.includes("could not verify the report after Bob's approval"))).toBe(true);
+		expect(warnings.some((text) => text.includes("could not verify the report after 1 attempts"))).toBe(true);
 		expect(engine.writerAttempts.at(-1)).toMatchObject({
 			task: "revision",
 			round: 1,
@@ -1392,10 +1396,9 @@ describe("DiscussionEngine", () => {
 			error: "VERIFY_DOWN",
 		});
 		expect(engine.writerAttempts.at(-1)?.resultVersion).toBeUndefined();
-		expect(engine.reportHistory).toHaveLength(1);
 	});
 
-	test("a rejection-triggered revision failure stops the session", async () => {
+	test("a rejection-triggered revision failure pauses the session", async () => {
 		const runner = new ScriptedRunner([
 			ok("<QUORUM>TRUE</QUORUM>"),
 			ok("<QUORUM>TRUE</QUORUM>"),
@@ -1408,10 +1411,11 @@ describe("DiscussionEngine", () => {
 
 		await engine.start();
 
-		expect(engine.phase).toBe("stopped");
-		expect(engine.messages.some((entry) => entry.content.includes("failed to revise the report: REVISE_DOWN"))).toBe(
-			true,
-		);
+		expect(engine.phase).toBe("reporting");
+		expect(engine.paused).toBe(true);
+		expect(
+			engine.messages.some((entry) => entry.content.includes("could not revise the report after 1 attempts: REVISE_DOWN")),
+		).toBe(true);
 		expect(engine.writerAttempts.at(-1)).toMatchObject({
 			task: "revision",
 			version: 1,
@@ -1877,28 +1881,20 @@ describe("DiscussionEngine", () => {
 		expect(engine.phase).toBe("completed");
 	});
 
-	test("a failed participant abstains and the round cap forces the report", async () => {
-		const runner = new ScriptedRunner([
-			{ status: "error", error: "BOOM" },
-			ok("<QUORUM>TRUE</QUORUM>"),
-			ok("NOTES"),
-			ok("REPORT"),
-			ok("<APPROVED>"),
-			ok("REPORT"),
-			ok("<APPROVED>"),
-			ok("REPORT"),
-		]);
-		const engine = createEngine(
-			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 2 } }),
-			runner,
-		);
+	test("a failed participant turn pauses the session", async () => {
+		const runner = new ScriptedRunner([{ status: "error", error: "BOOM" }]);
+		const engine = createEngine(config(), runner);
 
 		await engine.start();
 
-		expect(engine.phase).toBe("completed");
-		expect(engine.messages.some((entry) => entry.content.includes("BOOM"))).toBe(true);
-		expect(runner.requests[3]?.system).toContain("round cap was reached");
-		expect(engine.runtime.get("ada")?.status).toBe("idle");
+		expect(engine.phase).toBe("discussion");
+		expect(engine.paused).toBe(true);
+		expect(runner.requests).toHaveLength(1);
+		expect(
+			engine.messages.some((entry) => entry.content.includes("Ada could not respond after 1 attempts: BOOM")),
+		).toBe(true);
+		expect(engine.runtime.get("ada")?.status).toBe("error");
+		expect(engine.runtime.get("ada")?.error).toBe("BOOM");
 	});
 
 	test("round snapshots include the completed speaker's message", async () => {
@@ -1967,21 +1963,12 @@ describe("DiscussionEngine", () => {
 		expect(resumed.phase).toBe("completed");
 	});
 
-	test("round snapshots include a failed speaker's system message", async () => {
+	test("a failed speaker pauses with a system message", async () => {
 		const runner = new ScriptedRunner([
-			ok("<QUORUM>TRUE</QUORUM>"),
+			ok("ADA\n<QUORUM>TRUE</QUORUM>"),
 			{ status: "error", error: "BOOM" },
-			ok("NOTES"),
-			ok("REPORT"),
-			ok("<APPROVED>"),
-			ok("REPORT"),
-			ok("<APPROVED>"),
-			ok("REPORT"),
 		]);
-		const engine = createEngine(
-			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 2 } }),
-			runner,
-		);
+		const engine = createEngine(config(), runner);
 		const roundSnapshots: PersistedSessionState[] = [];
 		engine.subscribe((event) => {
 			if (event.type === "round") roundSnapshots.push(engine.snapshot());
@@ -1989,13 +1976,13 @@ describe("DiscussionEngine", () => {
 
 		await engine.start();
 
-		const snapshot = roundSnapshots[0];
-		expect(snapshot?.round).toBe(1);
-		expect(snapshot?.currentIndex).toBe(2);
-		expect(snapshot?.runtime.bob?.quorum).toBe(false);
+		expect(roundSnapshots).toEqual([]);
+		expect(engine.phase).toBe("discussion");
+		expect(engine.paused).toBe(true);
+		expect(engine.runtime.get("bob")?.error).toBe("BOOM");
 		expect(
-			snapshot?.messages.some(
-				(entry) => entry.authorName === "System" && entry.content.includes("Bob could not respond: BOOM"),
+			engine.messages.some(
+				(entry) => entry.authorName === "System" && entry.content.includes("Bob could not respond after 1 attempts"),
 			),
 		).toBe(true);
 	});
@@ -2185,74 +2172,77 @@ describe("DiscussionEngine", () => {
 		expect(resumed.phase).toBe("completed");
 	});
 
-	test("three consecutive participant failures stop the session", async () => {
-		const error = { status: "error" as const, error: "BOOM" };
-		const runner = new ScriptedRunner([error, error, error]);
-		const engine = createEngine(
-			config({
-				participants: [ada, bob, cy],
-				settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 2 },
-			}),
-			runner,
-		);
-
-		await engine.start();
-
-		expect(engine.phase).toBe("stopped");
-		expect(runner.requests.filter((request) => request.kind === "discussion")).toHaveLength(3);
-		expect(runner.requests.filter((request) => request.kind === "notes")).toHaveLength(0);
-		expect(
-			engine.messages.some((entry) => entry.content.includes("Three consecutive discussion or review failures")),
-		).toBe(true);
-	});
-
-	test("a successful notes turn resets the consecutive-failure streak", async () => {
-		const error = { status: "error" as const, error: "BOOM" };
+	test("retries a failed turn before it commits", async () => {
 		const runner = new ScriptedRunner([
-			error,
-			error,
+			{ status: "error", error: "BOOM_1" },
+			{ status: "error", error: "BOOM_2" },
+			ok("ADA\n<QUORUM>TRUE</QUORUM>"),
+			ok("BOB\n<QUORUM>TRUE</QUORUM>"),
 			ok("NOTES"),
 			ok("REPORT"),
-			error,
-			error,
-			error,
+			ok("<APPROVED>"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
-		const engine = createEngine(
-			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 1, maxReportPasses: 3 } }),
-			runner,
-		);
+		const engine = new DiscussionEngine(config(), runner, undefined, TEST_ENVIRONMENT, undefined, {
+			attempts: 3,
+			delayMs: 0,
+		});
 
 		await engine.start();
 
-		expect(engine.phase).toBe("stopped");
-		expect(runner.requests.filter((request) => request.kind === "review")).toHaveLength(3);
+		expect(engine.phase).toBe("completed");
+		expect(engine.paused).toBe(false);
 		expect(
-			engine.messages.some((entry) => entry.content.includes("Three consecutive discussion or review failures")),
+			runner.requests.filter((request) => request.kind === "discussion" && request.participantId === "ada"),
+		).toHaveLength(3);
+		expect(engine.messages.find((entry) => entry.authorId === "ada")?.content).toBe("ADA");
+	});
+
+	test("pauses after the retry budget is exhausted", async () => {
+		let calls = 0;
+		const runner: TurnRunner = {
+			async run() {
+				calls++;
+				return { status: "error", error: "BOOM" };
+			},
+			effectiveThinking: (_provider, _modelId, requested) => requested,
+		};
+		const engine = new DiscussionEngine(config(), runner, undefined, TEST_ENVIRONMENT, undefined, {
+			attempts: 3,
+			delayMs: 0,
+		});
+
+		await engine.start();
+
+		expect(calls).toBe(3);
+		expect(engine.phase).toBe("discussion");
+		expect(engine.paused).toBe(true);
+		expect(engine.current).toBeNull();
+		expect(
+			engine.messages.some((entry) => entry.content.includes("Ada could not respond after 3 attempts: BOOM")),
 		).toBe(true);
 	});
 
-	test("notes failure is non-fatal and does not block reporting", async () => {
+	test("notes failure pauses before reporting", async () => {
 		const runner = new ScriptedRunner([
 			ok("<QUORUM>TRUE</QUORUM>"),
 			ok("<QUORUM>TRUE</QUORUM>"),
 			{ status: "error", error: "NOTES_DOWN" },
-			ok("REPORT"),
-			ok("<APPROVED>"),
-			ok("REPORT"),
-			ok("<APPROVED>"),
-			ok("REPORT"),
 		]);
 		const engine = createEngine(config(), runner);
 
 		await engine.start();
 
-		expect(engine.phase).toBe("completed");
+		expect(engine.phase).toBe("discussion");
+		expect(engine.paused).toBe(true);
 		expect(engine.notes).toBe("");
-		expect(engine.report).toBe("REPORT");
-		expect(engine.momUsage).toEqual({ input: 30, output: 15, total: 45, cost: 0.003, turns: 3 });
+		expect(engine.report).toBe("");
+		expect(engine.messages.some((entry) => entry.content.includes("NOTES_DOWN"))).toBe(true);
 	});
 
-	test("report draft failure stops the session with a visible message", async () => {
+	test("report draft failure pauses with a visible message", async () => {
 		const runner = new ScriptedRunner([
 			ok("<QUORUM>TRUE</QUORUM>"),
 			ok("<QUORUM>TRUE</QUORUM>"),
@@ -2263,7 +2253,8 @@ describe("DiscussionEngine", () => {
 
 		await engine.start();
 
-		expect(engine.phase).toBe("stopped");
+		expect(engine.phase).toBe("reporting");
+		expect(engine.paused).toBe(true);
 		expect(engine.messages.some((entry) => entry.content.includes("WRITER_DOWN"))).toBe(true);
 	});
 
@@ -2372,27 +2363,24 @@ describe("DiscussionEngine", () => {
 		expect(engine.phase).toBe("completed");
 	});
 
-	test("review failures advance the reviewer and stop after three consecutive failures", async () => {
-		const error = { status: "error" as const, error: "REVIEW_DOWN" };
+	test("a failed review pauses without advancing the reviewer", async () => {
 		const runner = new ScriptedRunner([
 			ok("<QUORUM>TRUE</QUORUM>"),
 			ok("<QUORUM>TRUE</QUORUM>"),
 			ok("NOTES"),
 			ok("REPORT"),
-			error,
-			error,
-			error,
+			{ status: "error", error: "REVIEW_DOWN" },
 		]);
-		const engine = createEngine(
-			config({ settings: { ...DEFAULT_SETTINGS, maxRounds: 4, maxReportPasses: 3 } }),
-			runner,
-		);
+		const engine = createEngine(config(), runner);
 
 		await engine.start();
 
-		expect(engine.phase).toBe("stopped");
-		expect(engine.messages.filter((entry) => entry.content.includes("could not review"))).toHaveLength(3);
-		expect(runner.requests.filter((request) => request.kind === "review")).toHaveLength(3);
+		expect(engine.phase).toBe("reporting");
+		expect(engine.paused).toBe(true);
+		expect(engine.messages.filter((entry) => entry.content.includes("could not review"))).toHaveLength(1);
+		expect(engine.messages.some((entry) => entry.content.includes("could not review the report after 1 attempts"))).toBe(
+			true,
+		);
 	});
 
 	test("a thrown runner error becomes a visible turn failure", async () => {
@@ -2403,7 +2391,8 @@ describe("DiscussionEngine", () => {
 
 		await engine.start();
 
-		expect(engine.phase).toBe("stopped");
+		expect(engine.phase).toBe("discussion");
+		expect(engine.paused).toBe(true);
 		expect(engine.messages.some((entry) => entry.content.includes("RUNNER_THROW"))).toBe(true);
 	});
 
@@ -2490,7 +2479,9 @@ describe("DiscussionEngine", () => {
 			ok("NOTES"),
 			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 			ok("<APPROVED>"),
+			ok("REPORT"),
 		]);
 		const engine = createEngine(config(), runner);
 		await engine.start();

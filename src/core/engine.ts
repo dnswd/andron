@@ -79,6 +79,24 @@ type TurnOutcome =
 	| { status: "aborted" }
 	| { status: "error"; error: string; toolCalls?: ToolCallRecord[] };
 
+/** Retry budget for a failed turn: the first try plus `attempts - 1` retries. */
+export interface TurnRetryPolicy {
+	/** Total attempts per turn (clamped to at least 1). */
+	attempts: number;
+	/** Base backoff in ms; the wait before retry `n` is `delayMs * n`. */
+	delayMs: number;
+}
+
+const DEFAULT_TURN_RETRY: TurnRetryPolicy = { attempts: 3, delayMs: 1000 };
+
+/** Best-effort backoff between turn attempts; pause/stop are checked after it. */
+async function delay(ms: number): Promise<void> {
+	if (ms <= 0) return;
+	const { promise, resolve } = Promise.withResolvers<void>();
+	setTimeout(resolve, ms);
+	return promise;
+}
+
 /** Ordered block of the live turn, so thinking, tool calls, and text render in event order. */
 export type LiveTurnBlock =
 	| { kind: "thinking"; text: string }
@@ -171,10 +189,10 @@ export class DiscussionEngine {
 	#nextMessageId = 1;
 	#runPromise: Promise<void> | null = null;
 	#resolveRun: (() => void) | null = null;
-	#consecutiveErrors = 0;
 	/** Bumped by every accepted steer; in-flight turns compare it to drop pre-steer consensus effects. */
 	#steerEpoch = 0;
 	#diagnostics: Diagnostics | undefined;
+	#retry: TurnRetryPolicy;
 
 	constructor(
 		config: SessionConfig,
@@ -182,9 +200,14 @@ export class DiscussionEngine {
 		state?: PersistedSessionState,
 		environment?: EngineEnvironment,
 		diagnostics?: Diagnostics,
+		retry?: Partial<TurnRetryPolicy>,
 	) {
 		this.config = config;
 		this.#diagnostics = diagnostics;
+		this.#retry = {
+			attempts: Math.max(1, Math.trunc(retry?.attempts ?? DEFAULT_TURN_RETRY.attempts)),
+			delayMs: Math.max(0, retry?.delayMs ?? DEFAULT_TURN_RETRY.delayMs),
+		};
 		if (state) {
 			this.sessionId = state.id;
 			this.cwd = state.cwd;
@@ -618,7 +641,7 @@ export class DiscussionEngine {
 			this.#topicText(),
 			runtime.quorumStale ? runtime.quorumStaleReason : undefined,
 		);
-		const outcome = await this.#runTurn({
+		const outcome = await this.#runTurnWithRetry({
 			participantId: participant.id,
 			kind: "discussion",
 			model: participant,
@@ -630,37 +653,37 @@ export class DiscussionEngine {
 		});
 		if (outcome.status === "aborted") return "aborted";
 		const steered = epoch !== this.#steerEpoch;
-		const failed = outcome.status === "error";
-		let text = "";
-		let vote: boolean | undefined;
-		if (failed) {
+		if (outcome.status === "error") {
 			runtime.status = "error";
 			runtime.error = outcome.error;
-			runtime.quorum = steered ? null : false;
+			this.#pushMessage({
+				role: "system",
+				authorId: null,
+				authorName: "System",
+				kind: "system",
+				content: `${participant.name} could not respond after ${this.#retry.attempts} attempts: ${outcome.error}`,
+			});
+			this.#notice("warning", `${participant.name} failed after ${this.#retry.attempts} attempts: ${outcome.error}`);
+			this.pause();
+			return "aborted";
+		}
+		const parsed = parseQuorum(outcome.text);
+		const text = parsed.text;
+		const vote = parsed.vote ?? undefined;
+		runtime.status = "idle";
+		runtime.error = undefined;
+		if (steered) {
+			// The prompt never saw the steer: a prior agreement is stale and the
+			// pre-steer vote does not count.
+			runtime.quorum = null;
+			runtime.quorumStale = parsed.vote === true;
+			runtime.quorumStaleReason = parsed.vote === true ? "a steer was added after your turn began" : undefined;
+		} else {
+			runtime.quorum = parsed.vote;
 			runtime.quorumStale = false;
 			runtime.quorumStaleReason = undefined;
-			this.#consecutiveErrors++;
-		} else {
-			const parsed = parseQuorum(outcome.text);
-			text = parsed.text;
-			vote = parsed.vote ?? undefined;
-			runtime.status = "idle";
-			runtime.error = undefined;
-			if (steered) {
-				// The prompt never saw the steer: a prior agreement is stale and the
-				// pre-steer vote does not count.
-				runtime.quorum = null;
-				runtime.quorumStale = parsed.vote === true;
-				runtime.quorumStaleReason =
-					parsed.vote === true ? "a steer was added after your turn began" : undefined;
-			} else {
-				runtime.quorum = parsed.vote;
-				runtime.quorumStale = false;
-				runtime.quorumStaleReason = undefined;
-			}
-			this.#consecutiveErrors = 0;
-			this.#accumulate(runtime.usage, outcome.usage);
 		}
+		this.#accumulate(runtime.usage, outcome.usage);
 		this.#currentIndex++;
 		const spokeThisRound = this.#currentIndex;
 		const roundComplete = spokeThisRound >= this.config.participants.length;
@@ -673,28 +696,17 @@ export class DiscussionEngine {
 		const roundFinished = roundComplete || earlyQuorum;
 		if (roundFinished) this.round++;
 		if (earlyQuorum) this.#currentIndex = this.config.participants.length;
-		if (failed) {
-			this.#pushMessage({
-				role: "system",
-				authorId: null,
-				authorName: "System",
-				kind: "system",
-				content: `${participant.name} could not respond: ${outcome.error}`,
-			});
-			this.#notice("warning", `${participant.name} failed: ${outcome.error}`);
-		} else {
-			this.#pushMessage({
-				role: "agent",
-				authorId: participant.id,
-				authorName: participant.name,
-				kind: "discussion",
-				content: text,
-				thinking: outcome.thinking || undefined,
-				quorum: vote,
-				toolCalls: outcome.toolCalls,
-			});
-			this.#emit({ type: "participant", participantId: participant.id });
-		}
+		this.#pushMessage({
+			role: "agent",
+			authorId: participant.id,
+			authorName: participant.name,
+			kind: "discussion",
+			content: text,
+			thinking: outcome.thinking || undefined,
+			quorum: vote,
+			toolCalls: outcome.toolCalls,
+		});
+		this.#emit({ type: "participant", participantId: participant.id });
 		if (earlyQuorum) {
 			this.#notice(
 				"info",
@@ -702,9 +714,6 @@ export class DiscussionEngine {
 			);
 		}
 		if (roundFinished) this.#emit({ type: "round", round: this.round });
-		if (failed && this.#consecutiveErrors >= 3) {
-			throw new Error("Three consecutive discussion or review failures; stopping session");
-		}
 		return "ok";
 	}
 
@@ -714,7 +723,7 @@ export class DiscussionEngine {
 		const round = Math.max(1, this.round);
 		const pair = notesPrompt(mom.name, this.messages, this.#topicText(), this.notes, round, mom.systemPrompt);
 		const startedAt = Date.now();
-		const outcome = await this.#runTurn({
+		const outcome = await this.#runTurnWithRetry({
 			participantId: "mom",
 			kind: "notes",
 			model: mom,
@@ -737,7 +746,19 @@ export class DiscussionEngine {
 				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
 				error: outcome.error,
 			});
-			this.#notice("warning", `${mom.name} could not update notes: ${outcome.error}`);
+			this.#notice(
+				"warning",
+				`${mom.name} could not update notes after ${this.#retry.attempts} attempts: ${outcome.error}`,
+			);
+			this.#pushMessage({
+				role: "system",
+				authorId: null,
+				authorName: "System",
+				kind: "system",
+				content: `${mom.name} could not update notes after ${this.#retry.attempts} attempts: ${outcome.error}`,
+			});
+			this.pause();
+			return "aborted";
 		} else {
 			this.#recordWriterAttempt({
 				task: "notes",
@@ -754,7 +775,6 @@ export class DiscussionEngine {
 				text: outcome.text,
 				timestamp: Date.now(),
 			});
-			this.#consecutiveErrors = 0;
 			this.#accumulate(this.momUsage, outcome.usage);
 			this.#emit({ type: "notes", text: this.notes });
 		}
@@ -790,7 +810,7 @@ export class DiscussionEngine {
 		if (!mom) throw new Error("No Minutes writer configured");
 		const pair = reportDraftPrompt(mom.name, this.messages, this.#topicText(), this.notes, this.#quorumReached, mom.systemPrompt);
 		const startedAt = Date.now();
-		const outcome = await this.#runTurn({
+		const outcome = await this.#runTurnWithRetry({
 			participantId: "mom",
 			kind: "report",
 			model: mom,
@@ -813,7 +833,19 @@ export class DiscussionEngine {
 				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
 				error: outcome.error,
 			});
-			throw new Error(`Minutes writer failed to draft the report: ${outcome.error}`);
+			this.#notice(
+				"warning",
+				`${mom.name} could not draft the report after ${this.#retry.attempts} attempts: ${outcome.error}`,
+			);
+			this.#pushMessage({
+				role: "system",
+				authorId: null,
+				authorName: "System",
+				kind: "system",
+				content: `${mom.name} could not draft the report after ${this.#retry.attempts} attempts: ${outcome.error}`,
+			});
+			this.pause();
+			return "aborted";
 		}
 		this.#recordWriterAttempt({
 			task: "report",
@@ -868,7 +900,7 @@ export class DiscussionEngine {
 			this.reportVersion,
 			runtime.approvalStale ? runtime.approvalStaleReason : undefined,
 		);
-		const outcome = await this.#runTurn({
+		const outcome = await this.#runTurnWithRetry({
 			participantId: participant.id,
 			kind: "review",
 			model: participant,
@@ -880,22 +912,20 @@ export class DiscussionEngine {
 		});
 		if (outcome.status === "aborted") return "aborted";
 		if (outcome.status === "error") {
-			this.#consecutiveErrors++;
-			this.#reviewIndex++;
-			this.#notice("warning", `${participant.name} could not review the report: ${outcome.error}`);
+			this.#notice(
+				"warning",
+				`${participant.name} could not review the report after ${this.#retry.attempts} attempts: ${outcome.error}`,
+			);
 			this.#pushMessage({
 				role: "system",
 				authorId: null,
 				authorName: "System",
 				kind: "system",
-				content: `${participant.name} could not review the report: ${outcome.error}`,
+				content: `${participant.name} could not review the report after ${this.#retry.attempts} attempts: ${outcome.error}`,
 			});
-			if (this.#consecutiveErrors >= 3) {
-				throw new Error("Three consecutive discussion or review failures; stopping session");
-			}
-			return "ok";
+			this.pause();
+			return "aborted";
 		}
-		this.#consecutiveErrors = 0;
 		this.#accumulate(runtime.usage, outcome.usage);
 		const { text, approved } = parseApproval(outcome.text);
 		if (approved && epoch !== this.#steerEpoch) {
@@ -991,7 +1021,7 @@ export class DiscussionEngine {
 					pending.feedback,
 					mom.systemPrompt,
 				);
-		const outcome = await this.#runTurn({
+		const outcome = await this.#runTurnWithRetry({
 			participantId: "mom",
 			kind: "revision",
 			model: mom,
@@ -1014,22 +1044,20 @@ export class DiscussionEngine {
 				...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
 				error: outcome.error,
 			});
-			if (!pending.approved) throw new Error(`Minutes writer failed to revise the report: ${outcome.error}`);
-			this.#pendingRevision = null;
-			this.#reviewIndex = pending.reviewerIndex + 1;
-			this.#pushMessage({
-				role: "mom",
-				authorId: "mom",
-				authorName: mom.name,
-				kind: "revision",
-				content: `Verification after ${pending.reviewerName}'s approval failed — no changes.`,
-			});
+			const action = pending.approved ? "verify" : "revise";
 			this.#notice(
 				"warning",
-				`${mom.name} could not verify the report after ${pending.reviewerName}'s approval: ${outcome.error}`,
+				`${mom.name} could not ${action} the report after ${this.#retry.attempts} attempts: ${outcome.error}`,
 			);
-			if (this.approved.size >= this.config.participants.length) this.#finish();
-			return "ok";
+			this.#pushMessage({
+				role: "system",
+				authorId: null,
+				authorName: "System",
+				kind: "system",
+				content: `${mom.name} could not ${action} the report after ${this.#retry.attempts} attempts: ${outcome.error}`,
+			});
+			this.pause();
+			return "aborted";
 		}
 		this.#accumulate(this.momUsage, outcome.usage);
 		const changed = normalizeReportText(outcome.text) !== normalizeReportText(this.report);
@@ -1154,6 +1182,28 @@ export class DiscussionEngine {
 		if (names.length === 0) return undefined;
 		const tools = this.#turnRunner.getTools?.(names) ?? [];
 		return tools.length > 0 ? tools : undefined;
+	}
+
+	/** Runs a turn, retrying the whole turn on failure; the caller pauses on exhaustion. */
+	async #runTurnWithRetry(spec: TurnSpec): Promise<TurnOutcome> {
+		let lastError = "turn failed";
+		let lastOutcome: Extract<TurnOutcome, { status: "error" }> | undefined;
+		for (let attempt = 1; attempt <= this.#retry.attempts; attempt++) {
+			if (attempt > 1) {
+				this.#notice(
+					"warning",
+					`${spec.model.name} failed: ${lastError}. Retrying (${attempt}/${this.#retry.attempts})…`,
+				);
+				await delay(this.#retry.delayMs * (attempt - 1));
+				if (this.#stopRequested || this.#pauseRequested) return { status: "aborted" };
+			}
+			const outcome = await this.#runTurn(spec);
+			if (outcome.status === "aborted") return outcome;
+			if (outcome.status !== "error") return outcome;
+			lastError = outcome.error;
+			lastOutcome = outcome;
+		}
+		return lastOutcome ?? { status: "error", error: lastError };
 	}
 
 	async #runTurn(spec: TurnSpec): Promise<TurnOutcome> {
