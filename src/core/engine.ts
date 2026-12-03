@@ -47,6 +47,8 @@ export type EngineEvent =
 	| { type: "approvals"; ids: string[] }
 	| { type: "notice"; level: "info" | "warning" | "error"; text: string }
 	| { type: "completed"; report: string }
+	| { type: "paused" }
+	| { type: "resumed" }
 	| { type: "stopped" };
 
 type StepResult = "ok" | "aborted";
@@ -143,6 +145,8 @@ export class DiscussionEngine {
 	liveToolCalls: ToolCallRecord[] = [];
 	/** Ordered blocks of the currently active turn (live only, never persisted). */
 	liveBlocks: LiveTurnBlock[] = [];
+	/** Runtime-only pause; the persisted cursor stays at the interrupted step. */
+	paused = false;
 	startedAt = 0;
 	endedAt: number | null = null;
 	/** Cumulative usage for the Minutes writer across notes, reports, and revisions. */
@@ -158,9 +162,11 @@ export class DiscussionEngine {
 	#pendingRevision: ReportFeedback | null = null;
 	#pendingReportDraft = false;
 	#quorumReached = false;
-	#interrupt: "steer" | "stop" | null = null;
+	#interrupt: "steer" | "stop" | "pause" | null = null;
 	#activeAbort: AbortController | null = null;
 	#stopRequested = false;
+	#pauseRequested = false;
+	#loopActive = false;
 	#nextMessageId = 1;
 	#runPromise: Promise<void> | null = null;
 	#resolveRun: (() => void) | null = null;
@@ -244,16 +250,21 @@ export class DiscussionEngine {
 		return () => this.#listeners.delete(listener);
 	}
 
-	/** Continue a restored session exactly at the persisted step. */
+	/** Continue a restored or paused session exactly at the persisted step. */
 	resume(): Promise<void> {
 		if (this.phase !== "discussion" && this.phase !== "reporting") {
 			throw new Error("Session has nothing to resume");
 		}
+		if (this.#loopActive) throw new Error("Session is already running");
+		this.paused = false;
+		this.#pauseRequested = false;
+		if (this.#interrupt === "pause") this.#interrupt = null;
 		const run = Promise.withResolvers<void>();
 		this.#runPromise = run.promise;
 		this.#resolveRun = run.resolve;
 		this.#stopRequested = false;
 		this.#emit({ type: "phase", phase: this.phase });
+		this.#emit({ type: "resumed" });
 		void this.#loop();
 		return this.#runPromise;
 	}
@@ -371,8 +382,20 @@ export class DiscussionEngine {
 		if (this.phase === "discussion") this.#staleQuorumVotes("a user answer was added after your vote");
 	}
 
+	/** Suspend the running loop at the current step; resume re-runs the interrupted step. */
+	pause(): void {
+		if (this.#isFinished() || this.paused || !this.#loopActive) return;
+		this.paused = true;
+		this.#pauseRequested = true;
+		this.#interrupt = "pause";
+		this.#activeAbort?.abort();
+		this.#emit({ type: "paused" });
+	}
+
 	stop(): void {
 		if (this.#isFinished()) return;
+		this.paused = false;
+		this.#pauseRequested = false;
 		this.#stopRequested = true;
 		this.#interrupt = "stop";
 		this.#activeAbort?.abort();
@@ -489,8 +512,9 @@ export class DiscussionEngine {
 	}
 
 	async #loop(): Promise<void> {
+		this.#loopActive = true;
 		try {
-			while (!this.#stopRequested) {
+			while (!this.#stopRequested && !this.#pauseRequested) {
 				const step = this.#nextStep();
 				if (step.type === "done") break;
 				const result = await this.#execute(step);
@@ -505,6 +529,8 @@ export class DiscussionEngine {
 			}
 		} catch (error) {
 			const text = error instanceof Error ? error.message : String(error);
+			this.paused = false;
+			this.#pauseRequested = false;
 			this.#notice("error", text);
 			this.#pushMessage({
 				role: "system",
@@ -517,7 +543,8 @@ export class DiscussionEngine {
 			this.endedAt = Date.now();
 			this.#emit({ type: "phase", phase: this.phase });
 		} finally {
-			// Every exit path above leaves the phase completed or stopped.
+			// Stop/error finish the session; pause leaves it resumable at the cursor.
+			this.#loopActive = false;
 			this.#resolveRun?.();
 		}
 	}

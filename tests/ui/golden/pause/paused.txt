@@ -1,0 +1,24 @@
+◈ ANDRON · ⏸ paused · round 1 · quorum 0/2                                         00:00 · 0 tok · —
+  Pause fixture
+── PARTICIPANTS ────────────────│You · discussion · 14:02
+0/2 quorum · 0 tok              │ Pause fixture
+ ○ Ada                          │
+    model-1 · low               │
+    0 tok · —                   │
+ ○ Bob                          │
+    model-2 · off               │
+    0 tok · —                   │
+                                │
+── MINUTES ─────────────────────│
+○ Minutes                       │
+    fixture/model-mom · waiting │
+    0 tok · —                   │
+                                │
+tab roster · ctrl+n notes · ctr…│
+                                │
+                                │
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+╰─ _pi:c▏                                          Steer the discussion…  enter sends · ctrl+j newline ─╯
+  Session paused. alt+p resumes.
+tab roster · alt+p resume · alt+g guard · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r r…
+<<<END>>>

@@ -99,6 +99,7 @@ Keys:
 | `ctrl+r` | Report pane (opens automatically on completion) |
 | `ctrl+g` | Selected participant details |
 | `alt+g` | Toggle the shell approval guard for this session (host commands run without approval while off) |
+| `alt+p` | Pause/resume the session; the interrupted step re-runs on resume |
 | `ctrl+s` | Export the session to `./andron-<topic>-<timestamp>.md` |
 | `ctrl+q` | Stop/quit confirmation |
 | `ctrl+c` | Stop and quit immediately |
@@ -185,6 +186,8 @@ Participant failure handling: each turn retries once; a failed participant absta
 Reasoning-stall guard: when a turn's streamed reasoning exceeds an estimated ~8k thinking tokens without any output or tool call, the runner does not interrupt the request. It queues a hidden `<system-interrupt>` reminder for the model's next request in the same turn — appended after the committed assistant turn and any tool results — telling it to act on the next concrete step (call a tool if one is genuinely needed, otherwise emit the response with its protocol tag). The guard nudges the model out of a degenerate thinking run rather than hard-capping its output or aborting its work; up to two reminders are queued per turn. Output and tool calls reset the thinking-run counter, so productive long turns are unaffected.
 
 Stale agreement: a participant's `<QUORUM>TRUE</QUORUM>` stops counting when the shared state changes after the vote — a steer, a user answer, or a successful workspace mutation by any turn. The roster marks it stale and the participant's next prompt states that its earlier agreement is stale and why, so it decides again. During reporting, any reviewer correction invalidates earlier approvals even when the writer leaves the draft unchanged, and a changed draft invalidates approvals given before it; the affected approver is told why on its next review. Stale votes and approvals never count toward quorum or completion.
+
+Pause/resume: `alt+p` suspends the session, aborting the in-flight turn without advancing the step cursor, so `alt+p` again re-runs the same speaker (or writer/reviewer) rather than skipping it. A paused session left with `ctrl+q` stays resumable and reopens at the interrupted step; `ctrl+c` still stops the session and quits.
 
 ## Development
 

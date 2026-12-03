@@ -29,5 +29,5 @@ tab roster · ctrl+n notes · ctr…│
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
 ╰─ _pi:c▏                                                                             Session finished ─╯
 
-tab roster · alt+g guard · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r report · ctrl+s …
+tab roster · alt+p pause · alt+g guard · pgup/pgdn scroll · ctrl+t log · ctrl+n minutes · ctrl+r re…
 <<<END>>>

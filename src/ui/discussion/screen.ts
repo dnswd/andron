@@ -224,11 +224,13 @@ export class DiscussionScreen implements Component {
 		this.#unsubscribe = engine.subscribe((event) => {
 			if (event.type === "completed" && this.#overlay === null) this.#overlay = "report";
 			if (event.type === "stopped") this.#setFlash("Session stopped.", true);
+			if (event.type === "paused") this.#setFlash("Session paused. alt+p resumes.", false);
+			if (event.type === "resumed") this.#setFlash("Session resumed.", false);
 			if (event.type === "notice") this.#setFlash(event.text, event.level === "error");
 			this.#ui.requestRender();
 		});
 		this.#ticker = setInterval(() => {
-			const running = engine.phase === "discussion" || engine.phase === "reporting";
+			const running = (engine.phase === "discussion" || engine.phase === "reporting") && !engine.paused;
 			if (engine.current || running || this.#flash) this.#ui.requestRender();
 		}, 120);
 	}
@@ -294,6 +296,10 @@ export class DiscussionScreen implements Component {
 		}
 		if (matchesKey(data, "alt+g")) {
 			this.#toggleShellGuard();
+			return;
+		}
+		if (matchesKey(data, "alt+p")) {
+			this.#togglePause();
 			return;
 		}
 		if (
@@ -474,12 +480,12 @@ export class DiscussionScreen implements Component {
 		}
 		if (this.#overlay === "confirm") {
 			if (data === "r" || matchesKey(data, "enter")) {
-				this.#engine.stop();
+				if (!this.#engine.paused) this.#engine.stop();
 				this.#callbacks.onReturnToSetup();
 				return;
 			}
 			if (data === "q") {
-				this.#engine.stop();
+				if (!this.#engine.paused) this.#engine.stop();
 				this.#callbacks.onQuit();
 				return;
 			}
@@ -580,6 +586,19 @@ export class DiscussionScreen implements Component {
 		this.#ui.requestRender();
 	}
 
+	#togglePause(): void {
+		const engine = this.#engine;
+		if (engine.paused) {
+			try {
+				void engine.resume();
+			} catch (error) {
+				this.#setFlash(error instanceof Error ? error.message : String(error), true);
+			}
+			return;
+		}
+		engine.pause();
+	}
+
 	#toggleShellGuard(): void {
 		const approval = this.#approval;
 		if (!approval) return;
@@ -635,6 +654,7 @@ export class DiscussionScreen implements Component {
 
 	#phaseChip(): string {
 		const phase = this.#engine.phase;
+		if (this.#engine.paused) return theme.fg("warning", "⏸ paused");
 		const label = PHASE_LABEL[phase] ?? phase;
 		const color: "success" | "error" | "warning" | "accent" =
 			phase === "completed" ? "success" : phase === "stopped" ? "error" : phase === "reporting" ? "warning" : "accent";
@@ -1009,6 +1029,7 @@ export class DiscussionScreen implements Component {
 	#renderHints(width: number): string {
 		const pairs: Array<readonly [string, string]> = [
 			["tab", "roster"],
+			["alt+p", this.#engine.paused ? "resume" : "pause"],
 			["alt+g", "guard"],
 			["pgup/pgdn", "scroll"],
 			["ctrl+t", "log"],
@@ -1053,15 +1074,23 @@ export class DiscussionScreen implements Component {
 
 	#renderOverlay(width: number, rows: number): readonly string[] {
 		if (this.#overlay === "confirm") {
-			const running = this.#engine.phase === "discussion" || this.#engine.phase === "reporting";
+			const paused = this.#engine.paused;
+			const running = !paused && (this.#engine.phase === "discussion" || this.#engine.phase === "reporting");
 			const lines = [
-				theme.fg("text", running ? "The discussion is still running." : "This session has finished."),
+				theme.fg(
+					"text",
+					paused
+						? "The session is paused and will stay resumable."
+						: running
+							? "The discussion is still running."
+							: "This session has finished.",
+				),
 				"",
-				`${theme.fg("accent", "r")} ${theme.fg("muted", running ? "stop and return to sessions" : "return to sessions")}`,
+				`${theme.fg("accent", "r")} ${theme.fg("muted", paused ? "return to sessions (keep it resumable)" : running ? "stop and return to sessions" : "return to sessions")}`,
 				`${theme.fg("accent", "q")} ${theme.fg("muted", "quit andron")}`,
 				`${theme.fg("accent", "esc")} ${theme.fg("muted", "cancel")}`,
 			];
-			return modalFrame(running ? "STOP SESSION?" : "SESSION MENU", lines, width, rows);
+			return modalFrame(paused ? "PAUSED SESSION" : running ? "STOP SESSION?" : "SESSION MENU", lines, width, rows);
 		}
 		if (this.#overlay === "details") return this.#renderDetails(width, rows);
 		if (this.#overlay === "thoughts") return this.#renderThoughts(width, rows);
