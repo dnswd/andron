@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import type { Component, TUI } from "@oh-my-pi/pi-tui";
 import type { PromptLibrary } from "../adapters/prompt-library.ts";
 import { PiTurnRunner } from "../adapters/pi-turn-runner.ts";
+import { DebugJournal, DebugTurnRunner } from "../adapters/debug-journal.ts";
+import type { TurnRunner } from "../core/turn-runner.ts";
 import { resolveTopicMentions } from "../adapters/topic-files.ts";
 import { createReadTool } from "../adapters/tools/read.ts";
 import { createEditTool, createWriteTool } from "../adapters/tools/edit.ts";
@@ -25,6 +28,7 @@ import {
 import type { SessionArtifacts } from "../adapters/session-artifacts.ts";
 import {
 	DEFAULT_SETTINGS,
+	type Diagnostics,
 	type ParticipantConfig,
 	type PersistedSessionState,
 	type SessionConfig,
@@ -104,7 +108,7 @@ export interface AppStores {
 export class App implements Component {
 	#ui: TUI;
 	#catalog: Catalog;
-	#runner: PiTurnRunner;
+	#runner: TurnRunner;
 	#stores: AppStores;
 	#persistence: SessionPersistence;
 	#artifactWarning = "";
@@ -119,6 +123,8 @@ export class App implements Component {
 	#screen: Component & { dispose?(): void };
 	#done = Promise.withResolvers<void>();
 	#setupError = "";
+	#diagnostics: Diagnostics | undefined;
+	#debugJournal: DebugJournal | null = null;
 
 	constructor(
 		ui: TUI,
@@ -127,14 +133,21 @@ export class App implements Component {
 		stored: StoredConfig | null,
 		sessions: readonly PersistedSessionState[],
 		browserCdpUrl?: string,
+		diagnostics?: Diagnostics,
 	) {
 		this.#ui = ui;
 		this.#catalog = catalog;
 		this.#stores = stores;
-		this.#persistence = createSessionPersistence(stores.sessions, stores.artifacts, (error) => {
-			this.#artifactWarning = error ?? "";
-			this.#ui.requestRender();
-		});
+		this.#diagnostics = diagnostics;
+		this.#persistence = createSessionPersistence(
+			stores.sessions,
+			stores.artifacts,
+			(error) => {
+				this.#artifactWarning = error ?? "";
+				this.#ui.requestRender();
+			},
+			this.#diagnostics,
+		);
 		const tools = [
 			createReadTool(process.cwd()),
 			createEditTool(process.cwd()),
@@ -157,7 +170,8 @@ export class App implements Component {
 		this.#toolCatalog = buildToolCatalog(tools);
 		this.#availableToolNames = this.#toolCatalog.map((entry) => entry.name);
 		this.#tools = tools;
-		this.#runner = new PiTurnRunner(catalog.registry, { tools });
+		const innerRunner = new PiTurnRunner(catalog.registry, { tools, diagnostics: this.#diagnostics });
+		this.#runner = new DebugTurnRunner(innerRunner, () => this.#debugJournal);
 		this.#config = configFromStored(stored, catalog, this.#availableToolNames);
 		this.#sessions = sessions.slice();
 		this.#screen = this.#sessions.length > 0 ? this.#makeSessions() : this.#makeSetup();
@@ -248,25 +262,38 @@ export class App implements Component {
 			return;
 		}
 		await this.#resetTools();
-		const engine = new DiscussionEngine(sessionConfig, this.#runner, undefined, {
-			sessionId: randomUUID(),
-			cwd: process.cwd(),
-		});
+		const engine = new DiscussionEngine(
+			sessionConfig,
+			this.#runner,
+			undefined,
+			{
+				sessionId: randomUUID(),
+				cwd: process.cwd(),
+			},
+			this.#diagnostics,
+		);
 		this.#setupError = "";
 		this.#attach(engine, () => engine.start(), sessionConfig);
 	}
 
 	async #openSession(state: PersistedSessionState): Promise<void> {
 		this.#config = state.config;
-		this.#artifactWarning = (await syncSessionArtifacts(this.#stores.artifacts, state)) ?? "";
 		await this.#resetTools();
-		const engine = new DiscussionEngine(this.#config, this.#runner, state);
+		this.#diagnostics?.setSession?.(state.id);
+		this.#artifactWarning = (await syncSessionArtifacts(this.#stores.artifacts, state)) ?? "";
+		const engine = new DiscussionEngine(this.#config, this.#runner, state, undefined, this.#diagnostics);
 		const active = state.phase === "discussion" || state.phase === "reporting";
 		this.#attach(engine, active ? () => engine.resume() : () => Promise.resolve(), state.config);
 	}
 
 	async #resetTools(): Promise<void> {
 		this.#approval.setGuard(true);
+		this.#diagnostics?.setSession?.(null);
+		this.#debugJournal?.session("close");
+		await this.#debugJournal?.flush();
+		this.#debugJournal?.close();
+		this.#debugJournal = null;
+		await this.#diagnostics?.flush?.();
 		await Promise.all(this.#tools.map((tool) => tool.resetSession?.()));
 	}
 
@@ -282,6 +309,16 @@ export class App implements Component {
 			void this.#persistence.record(engine.snapshot());
 		};
 		const artifactDir = this.#stores.artifacts.dirFor(engine.snapshot());
+		this.#debugJournal = artifactDir ? new DebugJournal(join(artifactDir, "debug")) : null;
+		this.#debugJournal?.session("open", {
+			sessionId: engine.sessionId,
+			phase: engine.phase,
+			cwd: engine.cwd,
+			config: sessionConfig,
+		});
+		this.#diagnostics?.setSession?.(engine.sessionId);
+		const debugJournal = this.#debugJournal;
+		engine.subscribe((event) => debugJournal?.event(event));
 		const screen = new DiscussionScreen(
 			this.#ui,
 			engine,

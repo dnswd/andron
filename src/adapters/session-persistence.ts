@@ -1,4 +1,4 @@
-import type { PersistedSessionState } from "../core/types.ts";
+import type { Diagnostics, PersistedSessionState } from "../core/types.ts";
 import type { SessionArtifacts } from "./session-artifacts.ts";
 import type { SessionStore } from "./session-store.ts";
 
@@ -45,25 +45,37 @@ export function createSessionPersistence(
 	sessions: SnapshotWriter,
 	artifacts: ArtifactWriter,
 	onStatus?: (error: string | null) => void,
+	diagnostics?: Diagnostics,
 ): SessionPersistence {
 	let chain: Promise<void> = Promise.resolve();
 	let lastKey = "";
+	let pending = 0;
 
 	return {
 		record(state) {
+			pending++;
+			if (pending > 1) diagnostics?.record?.("persistence_backlog", { sessionId: state.id, pending });
 			chain = chain
 				.then(async () => {
-					sessions.save(state);
-					await sessions.flush();
-					const lastNotes = state.notesHistory[state.notesHistory.length - 1]?.text ?? "";
-					const key = `${state.id}:${state.notesHistory.length}:${lastNotes.length}:${state.reportHistory.length}:${state.reportVersion}:${state.report.length}:${state.phase}`;
-					if (key === lastKey) return;
-					await artifacts.sync(state);
-					lastKey = key;
-					onStatus?.(null);
+					const end = diagnostics?.enter?.("persistence.record", "record", { sessionId: state.id });
+					try {
+						sessions.save(state);
+						await sessions.flush();
+						const lastNotes = state.notesHistory[state.notesHistory.length - 1]?.text ?? "";
+						const key = `${state.id}:${state.notesHistory.length}:${lastNotes.length}:${state.reportHistory.length}:${state.reportVersion}:${state.report.length}:${state.phase}`;
+						if (key === lastKey) return;
+						await artifacts.sync(state);
+						lastKey = key;
+						onStatus?.(null);
+					} finally {
+						end?.();
+					}
 				})
 				.catch((error: unknown) => {
 					onStatus?.(error instanceof Error ? error.message : String(error));
+				})
+				.finally(() => {
+					pending--;
 				});
 			return chain;
 		},

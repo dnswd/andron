@@ -528,6 +528,39 @@ describe("DiscussionEngine", () => {
 		expect(engine.liveBlocks).toEqual([]);
 	});
 
+	test("reports loop and turn scopes through the diagnostics seam", async () => {
+		const entered: string[] = [];
+		const released: string[] = [];
+		const diagnostics = {
+			enter(scope: string, op: string) {
+				entered.push(`${scope}:${op}`);
+				return () => {
+					released.push(`${scope}:${op}`);
+				};
+			},
+			record() {},
+		};
+		const runner = new ScriptedRunner([
+			ok("ada\n<QUORUM>TRUE</QUORUM>"),
+			ok("bob\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+			ok("<APPROVED>"),
+			ok("REPORT"),
+		]);
+		const engine = new DiscussionEngine(config(), runner, undefined, TEST_ENVIRONMENT, diagnostics);
+
+		await engine.start();
+
+		expect(entered).toContain("engine.loop:loop");
+		expect(entered).toContain("engine.turn:discussion:ada");
+		expect(entered).toContain("engine.turn:notes:mom");
+		expect(released).toContain("engine.loop:loop");
+		expect(released.filter((entry) => entry === "engine.turn:discussion:ada")).toHaveLength(1);
+	});
+
 	test("clears live tool state when the turn is aborted", async () => {
 		const runner = new AbortDuringToolRunner();
 		const engine = createEngine(

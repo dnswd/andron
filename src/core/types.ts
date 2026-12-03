@@ -97,6 +97,18 @@ export interface ModelUsage {
 	cost: number;
 }
 
+/**
+ * Optional concurrency/diagnostic seam. Core and adapters call it around
+ * operations that must not overlap; an implementation may persist a timeline
+ * and flag overlapping entries.
+ */
+export interface Diagnostics {
+	enter?(scope: string, op: string, details?: Record<string, unknown>): (details?: Record<string, unknown>) => void;
+	record?(kind: string, details?: Record<string, unknown>): void;
+	setSession?(sessionId: string | null): void;
+	flush?(): Promise<void>;
+}
+
 export interface ParticipantRuntime {
 	status: SpeakerStatus;
 	/** Latest explicit quorum vote, null before the first or after a steer reset. */

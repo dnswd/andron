@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, open, readFile, readdir, rename, rm } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { isRecord } from "../core/guards.ts";
-import type { PersistedSessionState } from "../core/types.ts";
+import type { Diagnostics, PersistedSessionState } from "../core/types.ts";
 import { projectKey } from "./session-store.ts";
 
 const SESSION_ID = /^[A-Za-z0-9-]+$/;
@@ -331,7 +331,7 @@ async function prepareSessionWriteDir(homeDir: string, state: PersistedSessionSt
 	await ensureDirectory(paths.sessionsRoot);
 	await ensureDirectory(paths.projectDir);
 	await ensureDirectory(paths.sessionDir);
-	for (const subdir of ["notes", "report", "orphaned"]) {
+	for (const subdir of ["notes", "report", "orphaned", "debug"]) {
 		await ensureDirectory(join(paths.sessionDir, subdir));
 	}
 	return paths.sessionDir;
@@ -472,7 +472,7 @@ async function syncNow(homeDir: string, state: PersistedSessionState): Promise<v
 	await writeAtomic(dir, "manifest.json", `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-export function createSessionArtifacts(homeDir: string): SessionArtifacts {
+export function createSessionArtifacts(homeDir: string, diagnostics?: Diagnostics): SessionArtifacts {
 	let chain: Promise<void> = Promise.resolve();
 	const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
 		const run = chain.then(task);
@@ -520,7 +520,14 @@ export function createSessionArtifacts(homeDir: string): SessionArtifacts {
 
 	return {
 		sync(state) {
-			return enqueue(() => syncNow(homeDir, state));
+			return enqueue(async () => {
+				const end = diagnostics?.enter?.("artifacts.sync", state.id, { sessionId: state.id });
+				try {
+					await syncNow(homeDir, state);
+				} finally {
+					end?.();
+				}
+			});
 		},
 
 		async read(state, ref) {

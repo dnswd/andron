@@ -9,6 +9,7 @@ import {
 	MESSAGE_KIND_LABELS,
 	synthesizeWriterAttempts,
 	THINKING_LEVELS,
+	type Diagnostics,
 	type HarnessSettings,
 	type MomConfig,
 	type ParticipantConfig,
@@ -523,7 +524,7 @@ function sanitize(raw: unknown, cwd: string): PersistedSessionState | null {
  * Durable per-folder session adapter. Each store instance owns its write queue,
  * so tests can run isolated stores in parallel without process-global state.
  */
-export function createSessionStore(homeDir: string): SessionStore {
+export function createSessionStore(homeDir: string, diagnostics?: Diagnostics): SessionStore {
 	const sessionsRoot = join(homeDir, "sessions");
 	let writeChain: Promise<void> = Promise.resolve();
 	let lastQueued = "";
@@ -558,8 +559,13 @@ export function createSessionStore(homeDir: string): SessionStore {
 			const dir = projectDir(state.cwd);
 			writeChain = writeChain
 				.then(async () => {
-					await mkdir(dir, { recursive: true });
-					await writeAtomic(path, json);
+					const end = diagnostics?.enter?.("store.write", "save", { sessionId: state.id });
+					try {
+						await mkdir(dir, { recursive: true });
+						await writeAtomic(path, json);
+					} finally {
+						end?.();
+					}
 				})
 				.catch(() => undefined);
 		},

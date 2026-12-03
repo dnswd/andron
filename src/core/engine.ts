@@ -15,6 +15,7 @@ import {
 	MAX_WRITER_ATTEMPTS,
 	emptyUsage,
 	synthesizeWriterAttempts,
+	type Diagnostics,
 	type MessageKind,
 	type ModelUsage,
 	type MomConfig,
@@ -173,14 +174,17 @@ export class DiscussionEngine {
 	#consecutiveErrors = 0;
 	/** Bumped by every accepted steer; in-flight turns compare it to drop pre-steer consensus effects. */
 	#steerEpoch = 0;
+	#diagnostics: Diagnostics | undefined;
 
 	constructor(
 		config: SessionConfig,
 		turnRunner: TurnRunner,
 		state?: PersistedSessionState,
 		environment?: EngineEnvironment,
+		diagnostics?: Diagnostics,
 	) {
 		this.config = config;
+		this.#diagnostics = diagnostics;
 		if (state) {
 			this.sessionId = state.id;
 			this.cwd = state.cwd;
@@ -255,7 +259,15 @@ export class DiscussionEngine {
 		if (this.phase !== "discussion" && this.phase !== "reporting") {
 			throw new Error("Session has nothing to resume");
 		}
-		if (this.#loopActive) throw new Error("Session is already running");
+		if (this.#loopActive) {
+			this.#diagnostics?.record?.("engine_resume_overlap", { sessionId: this.sessionId, phase: this.phase });
+			throw new Error("Session is already running");
+		}
+		this.#diagnostics?.record?.("engine_resume", {
+			sessionId: this.sessionId,
+			phase: this.phase,
+			paused: this.paused,
+		});
 		this.paused = false;
 		this.#pauseRequested = false;
 		if (this.#interrupt === "pause") this.#interrupt = null;
@@ -321,6 +333,7 @@ export class DiscussionEngine {
 
 		this.phase = "discussion";
 		this.startedAt = Date.now();
+		this.#diagnostics?.record?.("engine_start", { sessionId: this.sessionId });
 		this.#pushMessage({
 			role: "user",
 			authorId: null,
@@ -384,6 +397,11 @@ export class DiscussionEngine {
 
 	/** Suspend the running loop at the current step; resume re-runs the interrupted step. */
 	pause(): void {
+		this.#diagnostics?.record?.("engine_pause", {
+			sessionId: this.sessionId,
+			loopActive: this.#loopActive,
+			paused: this.paused,
+		});
 		if (this.#isFinished() || this.paused || !this.#loopActive) return;
 		this.paused = true;
 		this.#pauseRequested = true;
@@ -393,6 +411,11 @@ export class DiscussionEngine {
 	}
 
 	stop(): void {
+		this.#diagnostics?.record?.("engine_stop", {
+			sessionId: this.sessionId,
+			loopActive: this.#loopActive,
+			paused: this.paused,
+		});
 		if (this.#isFinished()) return;
 		this.paused = false;
 		this.#pauseRequested = false;
@@ -513,6 +536,10 @@ export class DiscussionEngine {
 
 	async #loop(): Promise<void> {
 		this.#loopActive = true;
+		const endLoop = this.#diagnostics?.enter?.("engine.loop", "loop", {
+			sessionId: this.sessionId,
+			phase: this.phase,
+		});
 		try {
 			while (!this.#stopRequested && !this.#pauseRequested) {
 				const step = this.#nextStep();
@@ -544,6 +571,7 @@ export class DiscussionEngine {
 			this.#emit({ type: "phase", phase: this.phase });
 		} finally {
 			// Stop/error finish the session; pause leaves it resumable at the cursor.
+			endLoop?.();
 			this.#loopActive = false;
 			this.#resolveRun?.();
 		}
@@ -1129,6 +1157,18 @@ export class DiscussionEngine {
 	}
 
 	async #runTurn(spec: TurnSpec): Promise<TurnOutcome> {
+		const endTurn = this.#diagnostics?.enter?.("engine.turn", `${spec.kind}:${spec.participantId}`, {
+			sessionId: this.sessionId,
+			participantId: spec.participantId,
+			kind: spec.kind,
+		});
+		if (this.current || this.#activeAbort) {
+			this.#diagnostics?.record?.("turn_overlap", {
+				sessionId: this.sessionId,
+				current: this.current,
+				incoming: { participantId: spec.participantId, kind: spec.kind },
+			});
+		}
 		const runtime = this.runtime.get(spec.participantId);
 		const controller = new AbortController();
 		this.#activeAbort = controller;
@@ -1241,6 +1281,7 @@ export class DiscussionEngine {
 				...(turnToolCalls.length ? { toolCalls: [...turnToolCalls] } : {}),
 			};
 		} finally {
+			endTurn?.();
 			this.#activeAbort = null;
 			this.current = null;
 			this.partial = "";

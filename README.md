@@ -169,6 +169,15 @@ The session snapshot is authoritative. Every save is durable before artifacts ar
 
 Returning to the session list from a run (`ctrl+q` → `r`) preserves the session; a cleanly stopped or completed session is still listed and viewable.
 
+### Debug artifacts
+
+For diagnosis, the app also writes:
+
+- `<session artifact dir>/debug/journal.jsonl` — the full per-session journal: the engine event stream (except per-token text deltas), every model turn's system/prompt/response/reasoning/usage/tool calls/errors, and session open/close markers. Rotated to `journal.1.jsonl` at 16 MiB.
+- `$ANDRON_HOME/logs/concurrency.jsonl` — a global operation timeline for concurrency diagnosis: `start`/`end` entries for the engine loop and turns, session persistence, snapshot writes, artifact syncs, and runner turns, plus `violation` entries when a scope is entered while still active (with both call stacks), on double release, and for uncaught exceptions/unhandled rejections. Rotated to `concurrency.1.jsonl` at 8 MiB.
+
+Both files are local and may contain prompts, attachments, reasoning, and tool output; treat them as sensitive. Rotation keeps the current file plus one backup.
+
 ## Protocol
 
 1. `discussion` — participants answer in creation order over the public transcript, each ending with `<QUORUM>TRUE</QUORUM>` or `<QUORUM>FALSE</QUORUM>`.

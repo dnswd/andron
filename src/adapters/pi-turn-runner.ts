@@ -17,7 +17,7 @@ import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent";
 import { clampThinkingLevel, findModel } from "./catalog.ts";
 import type { TurnRequest, TurnResult, TurnRunner } from "../core/turn-runner.ts";
 import type { FileMutation, ToolActor, ToolCallRecord, ToolSpec } from "../core/tools.ts";
-import type { ModelUsage, ThinkingLevel } from "../core/types.ts";
+import type { Diagnostics, ModelUsage, ThinkingLevel } from "../core/types.ts";
 
 const REASONING_EFFORT: Record<Exclude<ThinkingLevel, "off">, Effort> = {
 	minimal: Effort.Minimal,
@@ -145,6 +145,8 @@ export interface PiTurnRunnerOptions {
 	stallThinkingTokens?: number;
 	/** Maximum stall nudges per turn before the turn fails. */
 	maxStallNudges?: number;
+	/** Concurrency/diagnostic seam around each model turn. */
+	diagnostics?: Diagnostics;
 }
 
 type RequestOutcome =
@@ -181,6 +183,7 @@ export class PiTurnRunner implements TurnRunner {
 	#turnTimeoutMs: number;
 	#stallThinkingTokens: number;
 	#maxStallNudges: number;
+	#diagnostics: Diagnostics | undefined;
 
 	constructor(registry: ModelRegistry, options: PiTurnRunnerOptions = {}) {
 		this.#registry = registry;
@@ -190,6 +193,7 @@ export class PiTurnRunner implements TurnRunner {
 		this.#turnTimeoutMs = options.turnTimeoutMs ?? 0;
 		this.#stallThinkingTokens = options.stallThinkingTokens ?? DEFAULT_STALL_THINKING_TOKENS;
 		this.#maxStallNudges = options.maxStallNudges ?? DEFAULT_MAX_STALL_NUDGES;
+		this.#diagnostics = options.diagnostics;
 		for (const tool of options.tools ?? []) this.#tools.set(tool.name, tool);
 	}
 
@@ -212,6 +216,13 @@ export class PiTurnRunner implements TurnRunner {
 		if (!model) {
 			return { status: "error", error: `Model ${request.provider}/${request.modelId} is unavailable` };
 		}
+		const endTurn = this.#diagnostics?.enter?.("runner.run", `${request.kind}:${request.participantId}`, {
+			participantId: request.participantId,
+			kind: request.kind,
+			provider: request.provider,
+			modelId: request.modelId,
+			thinking: request.thinking,
+		});
 		const tools = request.tools ?? [];
 		const actor: ToolActor = {
 			id: request.participantId,
@@ -377,6 +388,7 @@ export class PiTurnRunner implements TurnRunner {
 				}
 			}
 		} finally {
+			endTurn?.();
 			clearTimeout(turnTimer);
 			request.signal.removeEventListener("abort", onExternalAbort);
 		}
