@@ -433,6 +433,7 @@ describe("reporting display", () => {
 	test("reporting summary and order golden", async () => {
 		const { screen } = makeReportingFixture();
 		const rendered = screen.render(WIDTH);
+		expect(plain(rendered)).toContain("pass 1/");
 		await checkGolden("reporting-order", rendered, REPORTING_GOLDEN_DIR);
 	});
 

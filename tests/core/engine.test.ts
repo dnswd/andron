@@ -2557,6 +2557,12 @@ describe("DiscussionEngine", () => {
 		expect(engine.momUsage).toEqual({ input: 17, output: 8, total: 25, cost: 0.0015, turns: 2 });
 	});
 
+	test("exposes the persisted report review pass", () => {
+		const base = createEngine(config(), new ScriptedRunner([])).snapshot();
+		const engine = createEngine(config(), new ScriptedRunner([]), { ...base, phase: "reporting", pass: 2 });
+		expect(engine.reportPass).toBe(2);
+	});
+
 	test("reopen-discussion reverses reporting to discussion and stales all quorum", async () => {
 		const reopenCall: ToolCallRecord = {
 			id: "call-reopen",

@@ -494,6 +494,11 @@ export class DiscussionEngine {
 		return blocks;
 	}
 
+	/** Completed report review passes; the current pass is this value + 1. */
+	get reportPass(): number {
+		return this.#pass;
+	}
+
 	#isFinished(): boolean {
 		return this.phase === "completed" || this.phase === "stopped";
 	}

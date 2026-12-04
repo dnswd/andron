@@ -704,8 +704,11 @@ export class DiscussionScreen implements Component {
 			theme.fg("accent", theme.bold("◈ ANDRON")),
 			this.#phaseChip(),
 			theme.fg("muted", `round ${Math.max(1, engine.round)}`),
-			theme.fg("muted", `quorum ${quorum}/${this.#config.participants.length}`),
 		];
+		if (engine.phase === "reporting") {
+			left.push(theme.fg("muted", `pass ${engine.reportPass + 1}/${this.#config.settings.maxReportPasses}`));
+		}
+		left.push(theme.fg("muted", `quorum ${quorum}/${this.#config.participants.length}`));
 		if (engine.reportVersion > 0) left.push(theme.fg("muted", `report v${engine.reportVersion}`));
 		if (this.#approval && !this.#approval.guardEnabled()) left.push(theme.fg("warning", "shell guard OFF"));
 		const right = theme.fg(

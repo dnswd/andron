@@ -63,7 +63,7 @@ A `⎘` marks file-linked prompts and `✎` marks inline prompts in the setup ro
 
 ### Discussion screen
 
-Wide terminals show the participant roster beside the transcript. The current speaker is called out with a spinner and a highlighted row; quorum votes, report approvals, token usage, elapsed time, and cost update live. During reporting the roster also shows the turn order (`Minutes → Ada → Minutes → Bob`) with the current actor highlighted.
+Wide terminals show the participant roster beside the transcript. The current speaker is called out with a spinner and a highlighted row; quorum votes, report approvals, token usage, elapsed time, and cost update live. During reporting the roster also shows the turn order (`Minutes → Ada → Minutes → Bob`) with the current actor highlighted, and the header adds a `pass N/M` review-pass counter alongside the discussion round.
 
 ```
 ◈ ANDRON ⠹ discussion · round 2 · quorum 1/3 · report v1      03:12 · 42.1k tok · $0.0812
