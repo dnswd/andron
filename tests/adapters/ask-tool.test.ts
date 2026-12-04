@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	createAskTool,
+	DEFAULT_ASK_TIMEOUT_MS,
 	type AskRequest,
 	type AskResult,
 } from "../../src/adapters/tools/ask.ts";
@@ -23,6 +24,17 @@ const FORM = `<form>
 </form>`;
 
 describe("ask tool", () => {
+	test("defaults to a 30-minute timeout so the user has time to answer", () => {
+		const tool = createAskTool({ present: async () => null });
+		expect(tool.timeoutMs).toBe(DEFAULT_ASK_TIMEOUT_MS);
+		expect(DEFAULT_ASK_TIMEOUT_MS).toBe(30 * 60 * 1000);
+	});
+
+	test("accepts an askTimeoutMs override", () => {
+		const tool = createAskTool({ present: async () => null, askTimeoutMs: 5_000 });
+		expect(tool.timeoutMs).toBe(5_000);
+	});
+
 	test("presents the raw HTML form and publishes the submitted answer", async () => {
 		let request: AskRequest | undefined;
 		const published: string[] = [];

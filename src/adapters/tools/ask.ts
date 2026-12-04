@@ -33,6 +33,8 @@ export interface AskToolOptions {
 	present: AskPresenter;
 	/** Publish the answered form to the shared transcript after a successful ask. */
 	onAnswered?: (request: AskRequest, result: AskResult, publicContent: string) => void;
+	/** How long the form may stay open before the tool times out. Defaults to 30 minutes. */
+	askTimeoutMs?: number;
 }
 
 const INVALID_ASK_ERROR = "Error: ask takes one `html` string holding a <form>.";
@@ -41,6 +43,8 @@ const NO_NAMED_CONTROLS_ERROR =
 const ASK_TIMED_OUT_UNANSWERED =
 	"The ask timed out before the user answered its required fields; no answer was given.";
 const CANCELLED_ANSWER = "Ask input was cancelled; no answer was given.";
+/** Default time the ask form may stay open before the tool times out (30 minutes). */
+export const DEFAULT_ASK_TIMEOUT_MS = 30 * 60 * 1_000;
 
 const ASK_DESCRIPTION = `Ask the user to fill in one HTML form; blocks until they submit or cancel.
 
@@ -211,12 +215,15 @@ export class AskTool implements ToolSpec {
 		additionalProperties: false,
 	};
 
+	readonly timeoutMs: number;
+
 	#options: AskToolOptions;
 	#pending: AbortController | undefined;
 	#disposed = false;
 
 	constructor(options: AskToolOptions) {
 		this.#options = options;
+		this.timeoutMs = Math.max(1, Math.trunc(options.askTimeoutMs ?? DEFAULT_ASK_TIMEOUT_MS));
 	}
 
 	async execute(
