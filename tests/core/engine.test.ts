@@ -2608,7 +2608,8 @@ describe("DiscussionEngine", () => {
 				return result;
 			},
 		};
-		const sessionConfig = config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["edit-report"] } });
+		// The Minutes writer has no configured tools; edit-report is auto-injected.
+		const sessionConfig = config();
 		const engine = createEngine(sessionConfig, runner);
 
 		let version: number | undefined;

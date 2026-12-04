@@ -1278,16 +1278,16 @@ export class DiscussionEngine {
 
 	#toolsFor(owner: { tools?: readonly string[] }): readonly ToolSpec[] | undefined {
 		const names = owner.tools ?? [];
-		if (names.length === 0) return undefined;
-		const tools = this.#turnRunner.getTools?.(names) ?? [];
-		// reopen-discussion only makes sense while reviewing; edit-report only for
-		// the Minutes writer once a draft exists.
 		const reporting = this.phase === "reporting";
+		// The Minutes writer always has `edit-report` while revising the report,
+		// independent of its tool allowlist.
+		const writerEditing = owner === this.config.mom && reporting && !this.#pendingReportDraft;
+		if (names.length === 0 && !writerEditing) return undefined;
+		const resolved = writerEditing && !names.includes("edit-report") ? [...names, "edit-report"] : names;
+		const tools = this.#turnRunner.getTools?.(resolved) ?? [];
 		const visible = tools.filter((tool) => {
 			if (tool.name === "reopen-discussion") return reporting;
-			if (tool.name === "edit-report") {
-				return reporting && !this.#pendingReportDraft && owner === this.config.mom;
-			}
+			if (tool.name === "edit-report") return writerEditing;
 			return true;
 		});
 		return visible.length > 0 ? visible : undefined;

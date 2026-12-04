@@ -171,7 +171,8 @@ export class App implements Component {
 			createEditReportTool(),
 		);
 		if (browserCdpUrl) tools.push(createBrowserTool({ cdpUrl: browserCdpUrl }));
-		this.#toolCatalog = buildToolCatalog(tools);
+		// edit-report is built into the Minutes writer, not a per-speaker tool.
+		this.#toolCatalog = buildToolCatalog(tools.filter((tool) => tool.name !== "edit-report"));
 		this.#availableToolNames = this.#toolCatalog.map((entry) => entry.name);
 		this.#tools = tools;
 		const innerRunner = new PiTurnRunner(catalog.registry, { tools, diagnostics: this.#diagnostics });
