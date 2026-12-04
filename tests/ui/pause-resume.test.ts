@@ -183,4 +183,16 @@ describe("pause and resume", () => {
 		expect(fixture.engine.paused).toBe(true);
 		expect(fixture.returns()).toBe(1);
 	});
+
+	test("ctrl+c on a paused session quits without stopping (keeps it resumable)", async () => {
+		const fixture = makeFixture();
+		await startAndPause(fixture);
+		expect(fixture.engine.paused).toBe(true);
+
+		// A paused session has no in-flight turn to abort, so the stop shortcut
+		// must not destroy its resumability.
+		fixture.screen.handleInput("\x03");
+		expect(fixture.engine.phase).toBe("discussion");
+		expect(fixture.engine.paused).toBe(true);
+	});
 });

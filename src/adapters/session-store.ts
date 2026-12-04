@@ -31,6 +31,12 @@ const MESSAGE_ROLES: readonly string[] = ["user", "agent", "mom", "system"];
 
 export interface SessionStore {
 	save(state: PersistedSessionState): void;
+	/**
+	 * Clone a snapshot into a new session with a fresh id, resumable phase, and
+	 * cleared end time. The original snapshot is untouched; the caller saves the
+	 * result.
+	 */
+	fork(state: PersistedSessionState): PersistedSessionState;
 	flush(): Promise<void>;
 	list(cwd: string): Promise<PersistedSessionState[]>;
 	delete(state: PersistedSessionState): void;
@@ -568,6 +574,26 @@ export function createSessionStore(homeDir: string, diagnostics?: Diagnostics): 
 					}
 				})
 				.catch(() => undefined);
+		},
+
+		fork(state) {
+			const forked = structuredClone(state);
+			const hasReportWork =
+				state.report.trim().length > 0 ||
+				state.reportVersion > 0 ||
+				state.reportHistory.length > 0 ||
+				state.pendingReportDraft ||
+				state.pendingRevision !== null;
+			forked.id = randomUUID();
+			forked.phase =
+				state.phase === "discussion" || state.phase === "reporting"
+					? state.phase
+					: hasReportWork
+						? "reporting"
+						: "discussion";
+			forked.endedAt = null;
+			forked.savedAt = Date.now();
+			return forked;
 		},
 
 		async flush() {

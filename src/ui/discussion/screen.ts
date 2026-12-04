@@ -265,7 +265,9 @@ export class DiscussionScreen implements Component {
 			return;
 		}
 		if (matchesKey(data, "ctrl+c")) {
-			this.#engine.stop();
+			// A paused session has no in-flight turn to abort; stopping it would
+			// make it read-only, so quit without destroying resumability.
+			if (!this.#engine.paused) this.#engine.stop();
 			this.#callbacks.onQuit();
 			return;
 		}
@@ -474,7 +476,9 @@ export class DiscussionScreen implements Component {
 
 	#handleOverlayInput(data: string): void {
 		if (matchesKey(data, "ctrl+c")) {
-			this.#engine.stop();
+			// A paused session has no in-flight turn to abort; stopping it would
+			// make it read-only, so quit without destroying resumability.
+			if (!this.#engine.paused) this.#engine.stop();
 			this.#callbacks.onQuit();
 			return;
 		}

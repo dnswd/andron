@@ -5,6 +5,8 @@ import { fit, hintLine, padRight, rule } from "../components/chrome.ts";
 export interface SessionsCallbacks {
 	onOpen(state: PersistedSessionState): void;
 	onNew(): void;
+	/** Clone the selected session into a new resumable one and continue it. */
+	onFork(state: PersistedSessionState): void;
 	onDelete(state: PersistedSessionState): void;
 	onQuit(): void;
 }
@@ -83,6 +85,11 @@ export class SessionsScreen implements Component {
 			this.#callbacks.onNew();
 			return;
 		}
+		if (data === "f") {
+			const state = this.#sessions[this.#selected];
+			if (state) this.#callbacks.onFork(state);
+			return;
+		}
 		if (data === "d") {
 			const state = this.#sessions[this.#selected];
 			if (!state) return;
@@ -156,6 +163,7 @@ export class SessionsScreen implements Component {
 					[
 						["↑↓", "select"],
 						["enter", "open"],
+						["f", "fork"],
 						["n", "new session"],
 						["d", "delete"],
 						["q", "quit"],

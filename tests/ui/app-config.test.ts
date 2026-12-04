@@ -50,6 +50,7 @@ function makeStores(saved: StoredConfig[] = []): AppStores {
 	};
 	const sessionStore: SessionStore = {
 		save: () => {},
+		fork: (state) => ({ ...state, id: "forked" }),
 		flush: async () => {},
 		list: async () => [],
 		delete: () => {},

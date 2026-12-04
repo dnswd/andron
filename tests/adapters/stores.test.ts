@@ -1040,6 +1040,54 @@ describe("session store", () => {
 		await store.flush();
 		expect(await store.list("/tmp/project-a")).toEqual([]);
 	});
+
+	test("forks a stopped session into a new resumable snapshot", async () => {
+		const store = createSessionStore(await tempHome());
+		const original = session({
+			id: "origin",
+			phase: "stopped",
+			endedAt: 99,
+			round: 2,
+			currentIndex: 1,
+			messages: [
+				{
+					id: 1,
+					role: "user",
+					authorId: null,
+					authorName: "You",
+					kind: "discussion",
+					content: "TOPIC",
+					timestamp: 1,
+				},
+			],
+		});
+
+		const forked = store.fork(original);
+
+		expect(forked.id).not.toBe(original.id);
+		expect(forked.id).toMatch(/^[A-Za-z0-9-]+$/u);
+		expect(forked.phase).toBe("discussion");
+		expect(forked.endedAt).toBeNull();
+		expect(forked.messages).toEqual(original.messages);
+		expect(forked.messages).not.toBe(original.messages);
+		expect(forked.currentIndex).toBe(1);
+		expect(forked.round).toBe(2);
+		// The source session is untouched.
+		expect(original.phase).toBe("stopped");
+		expect(original.endedAt).toBe(99);
+
+		// The fork round-trips through the durable store.
+		store.save(forked);
+		await store.flush();
+		const listed = await store.list(original.cwd);
+		expect(listed.find((entry) => entry.id === forked.id)?.phase).toBe("discussion");
+	});
+
+	test("forks a completed session into a reporting continuation", async () => {
+		const store = createSessionStore(await tempHome());
+		const forked = store.fork(session({ id: "done", phase: "completed", report: "R", reportVersion: 1 }));
+		expect(forked.phase).toBe("reporting");
+	});
 });
 
 describe("config store", () => {

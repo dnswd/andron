@@ -102,7 +102,7 @@ Keys:
 | `alt+p` | Pause/resume the session; the interrupted step re-runs on resume |
 | `ctrl+s` | Export the session to `./andron-<topic>-<timestamp>.md` |
 | `ctrl+q` | Stop/quit confirmation |
-| `ctrl+c` | Stop and quit immediately |
+| `ctrl+c` | Stop a running session and quit; a paused session quits and stays resumable |
 
 Mouse capture is enabled so the wheel can scroll during a streaming turn. That claims the terminal's pointer events; hold **Shift while dragging** to select and copy text with the terminal's native selection.
 
@@ -148,6 +148,7 @@ Sessions are scoped to the folder they ran in: `~/.andron/sessions/<folder-slug>
 On startup, if the current folder has saved sessions, a session browser lists them newest first:
 
 - `enter` opens the selected session. `discussion`/`reporting` sessions resume at the saved step; a turn that was in flight is re-run, committed messages are kept, and no committed message is duplicated. `completed`/`stopped` sessions open read-only with transcript, agent logs, minutes, report, export, and crash-safe history intact.
+- `f` forks the selected session into a new one with the same history and a fresh id, then continues it from the saved step — even a `stopped`/`completed` session that would otherwise open read-only. The original is left intact, so you branch instead of overwriting.
 - `n` starts a new session (saved sessions are kept); `d` twice deletes the selected one; `q` quits.
 
 State is written durably after every committed change: messages, notes, report versions, quorum votes, approvals, and the exact step cursor. Writes are serialized, fsynced, and atomically renamed, so a crash or power loss leaves either the previous consistent step or the new one — never a torn file. The pre-folder single-session file is migrated into the current folder once.
@@ -196,7 +197,7 @@ Reasoning-stall guard: when a turn's streamed reasoning exceeds an estimated ~8k
 
 Stale agreement: a participant's `<QUORUM>TRUE</QUORUM>` stops counting when the shared state changes after the vote — a steer, a user answer, or a successful workspace mutation by any turn. The roster marks it stale and the participant's next prompt states that its earlier agreement is stale and why, so it decides again. During reporting, any reviewer correction invalidates earlier approvals even when the writer leaves the draft unchanged, and a changed draft invalidates approvals given before it; the affected approver is told why on its next review. Stale votes and approvals never count toward quorum or completion.
 
-Pause/resume: `alt+p` suspends the session, aborting the in-flight turn without advancing the step cursor, so `alt+p` again re-runs the same speaker (or writer/reviewer) rather than skipping it. A turn whose retries are exhausted pauses the same way automatically. A paused session left with `ctrl+q` stays resumable and reopens at the interrupted step; `ctrl+c` still stops the session and quits.
+Pause/resume: `alt+p` suspends the session, aborting the in-flight turn without advancing the step cursor, so `alt+p` again re-runs the same speaker (or writer/reviewer) rather than skipping it. A turn whose retries are exhausted pauses the same way automatically. A paused session left with `ctrl+q` stays resumable and reopens at the interrupted step; `ctrl+c` on a paused session also keeps it resumable, while it stops a session that is still running.
 
 ## Development
 

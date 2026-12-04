@@ -207,6 +207,7 @@ export class App implements Component {
 	#makeSessions(): Component {
 		return new SessionsScreen(this.#ui, process.cwd(), this.#sessions, {
 			onOpen: (state) => void this.#openSession(state),
+			onFork: (state) => void this.#forkSession(state),
 			onNew: () => {
 				this.#setupError = "";
 				this.#showSetup();
@@ -235,6 +236,15 @@ export class App implements Component {
 		deleteSessionArtifacts(this.#stores.sessions, this.#stores.artifacts, state);
 		this.#sessions = this.#sessions.filter((entry) => entry.id !== state.id);
 		this.#replaceScreen(this.#sessions.length > 0 ? this.#makeSessions() : this.#makeSetup());
+	}
+
+	/** Branch a session into a new resumable one (same history, fresh id) and continue it. */
+	async #forkSession(state: PersistedSessionState): Promise<void> {
+		const forked = this.#stores.sessions.fork(state);
+		this.#stores.sessions.save(forked);
+		await this.#stores.sessions.flush();
+		this.#sessions = [forked, ...this.#sessions];
+		await this.#openSession(forked);
 	}
 
 	#persist(): void {
