@@ -1,5 +1,6 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
 import { DiscussionEngine, type EngineEnvironment } from "../../src/core/engine.ts";
+import { createEditReportTool } from "../../src/adapters/tools/edit-report.ts";
 import { discussantPrompt } from "../../src/core/prompts.ts";
 import type { TurnRequest, TurnResult, TurnRunner } from "../../src/core/turn-runner.ts";
 import type { ToolCallRecord, ToolSpec } from "../../src/core/tools.ts";
@@ -2561,6 +2562,70 @@ describe("DiscussionEngine", () => {
 		const base = createEngine(config(), new ScriptedRunner([])).snapshot();
 		const engine = createEngine(config(), new ScriptedRunner([]), { ...base, phase: "reporting", pass: 2 });
 		expect(engine.reportPass).toBe(2);
+	});
+
+	test("edit-report revises the report in place without re-emitting it", async () => {
+		const editReport = createEditReportTool();
+		const results: TurnResult[] = [
+			ok("ada\n<QUORUM>TRUE</QUORUM>"),
+			ok("bob\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT"),
+			ok("Needs a correction."),
+			ok("Applied the correction."),
+		];
+		const runner: TurnRunner = {
+			effectiveThinking: (_provider, _modelId, requested) => requested,
+			getTools: (names) =>
+				names.map((name) =>
+					name === "edit-report"
+						? editReport
+						: { name, description: name, parameters: { type: "object" }, execute: async () => ({ content: "ok" }) },
+				),
+			async run(request) {
+				const result = results.shift() ?? { status: "error", error: "no scripted result" };
+				if (result.status === "ok") request.onDelta(result.text);
+				if (request.kind === "revision") {
+					const tool = request.tools?.find((entry) => entry.name === "edit-report");
+					const report = request.toolContext?.report;
+					if (tool && report) {
+						const toolResult = await tool.execute(
+							{ old_string: "REPORT", new_string: "REPORT v2" },
+							new AbortController().signal,
+							{ actor: { id: "mom", name: "Minutes", role: "writer" }, report },
+						);
+						const call: ToolCallRecord = {
+							id: "edit-1",
+							name: "edit-report",
+							input: { old_string: "REPORT", new_string: "REPORT v2" },
+							startedAt: 1,
+							endedAt: 2,
+							output: toolResult.content,
+						};
+						return { ...(result as Extract<TurnResult, { status: "ok" }>), toolCalls: [call] };
+					}
+				}
+				return result;
+			},
+		};
+		const sessionConfig = config({ mom: { name: "Minutes", provider: "p", modelId: "m", tools: ["edit-report"] } });
+		const engine = createEngine(sessionConfig, runner);
+
+		let version: number | undefined;
+		engine.subscribe((event) => {
+			if (event.type === "report" && event.version === 2) {
+				version = event.version;
+				engine.stop();
+			}
+		});
+
+		await engine.start();
+
+		expect(version).toBe(2);
+		expect(engine.report).toBe("REPORT v2");
+		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
+		// The revision turn was applied as an edit, not as full replacement text.
+		expect(engine.messages.some((entry) => entry.content === "Applied the correction.")).toBe(false);
 	});
 
 	test("reopen-discussion reverses reporting to discussion and stales all quorum", async () => {

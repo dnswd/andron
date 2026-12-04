@@ -13,6 +13,7 @@ import { createShellTool } from "../adapters/tools/shell.ts";
 import { createBrowserTool } from "../adapters/tools/browser.ts";
 import { createAskTool } from "../adapters/tools/ask.ts";
 import { createReopenDiscussionTool } from "../adapters/tools/reopen.ts";
+import { createEditReportTool } from "../adapters/tools/edit-report.ts";
 import { ApprovalBroker } from "./discussion/approval.ts";
 import { AskBroker } from "./discussion/ask.ts";
 import type { ConfigStore, StoredConfig } from "../adapters/config-store.ts";
@@ -167,6 +168,7 @@ export class App implements Component {
 				onAnswered: (_request, _result, content) => this.#activeEngine?.publishUserAnswer(content),
 			}),
 			createReopenDiscussionTool(),
+			createEditReportTool(),
 		);
 		if (browserCdpUrl) tools.push(createBrowserTool({ cdpUrl: browserCdpUrl }));
 		this.#toolCatalog = buildToolCatalog(tools);

@@ -12,6 +12,18 @@ export interface ToolActor {
 /** Optional execution context forwarded by the runner; model input cannot set it. */
 export interface ToolExecutionContext {
 	actor: ToolActor;
+	/** Writer-only editor for the in-memory report, supplied by the engine during reporting. */
+	report?: ReportEditor;
+}
+
+/** Edits the current report draft in place, mirroring the `edit` tool's replace semantics. */
+export interface ReportEditor {
+	current(): string;
+	edit(
+		oldString: string,
+		newString: string,
+		replaceAll: boolean,
+	): { ok: true; changed: boolean; additions: number; deletions: number } | { ok: false; error: string };
 }
 
 export interface ToolSpec {

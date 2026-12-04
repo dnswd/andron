@@ -233,6 +233,7 @@ export class PiTurnRunner implements TurnRunner {
 					? "writer"
 					: "participant"),
 		};
+		const toolContext = { actor, ...(request.toolContext ?? {}) };
 		const piTools: PiTool[] | undefined =
 			tools.length > 0
 				? tools.map((tool) => ({
@@ -339,7 +340,7 @@ export class PiTurnRunner implements TurnRunner {
 							timeoutRace.reject(new Error("tool timeout"));
 						}, toolTimeoutMs);
 						try {
-							const execution = spec.execute(call.arguments, toolController.signal, { actor });
+							const execution = spec.execute(call.arguments, toolController.signal, toolContext);
 							execution.catch(() => undefined);
 							const result = await Promise.race([execution, timeoutRace.promise, abortRace.promise]);
 							content = result.content;

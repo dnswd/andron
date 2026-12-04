@@ -1,7 +1,7 @@
 import { isRecord } from "./guards.ts";
 import { renderTopicWithAttachments } from "./mentions.ts";
 import type { TurnRunner } from "./turn-runner.ts";
-import { MAX_FILE_MUTATIONS, type FileMutation, type ToolCallRecord, type ToolSpec } from "./tools.ts";
+import { MAX_FILE_MUTATIONS, type FileMutation, type ReportEditor, type ToolCallRecord, type ToolSpec } from "./tools.ts";
 import {
 	approvalRevisionPrompt,
 	discussantPrompt,
@@ -179,6 +179,8 @@ export class DiscussionEngine {
 	#currentIndex = 0;
 	#reviewIndex = 0;
 	#pass = 0;
+	/** Per-attempt staging copy edited by the writer's `edit-report` tool; committed by the step. */
+	#reportEdit: string | null = null;
 	#pendingRevision: ReportFeedback | null = null;
 	#pendingReportDraft = false;
 	#quorumReached = false;
@@ -610,6 +612,40 @@ export class DiscussionEngine {
 		this.#notice("warning", `Reopened discussion: ${reason}`);
 		this.#emit({ type: "phase", phase: this.phase });
 		this.#emit({ type: "approvals", ids: [] });
+	}
+
+	/**
+	 * Apply a SEARCH/REPLACE edit from the writer's `edit-report` tool to the
+	 * staged report copy. Staging (rather than mutating `this.report`) keeps a
+	 * failed turn attempt or transport retry from corrupting the committed draft;
+	 * the reporting step commits the staged text once the turn succeeds.
+	 */
+	#editReport(
+		oldString: string,
+		newString: string,
+		replaceAll: boolean,
+	): { ok: true; changed: boolean; additions: number; deletions: number } | { ok: false; error: string } {
+		if (this.phase !== "reporting") return { ok: false, error: "the report is only editable during reporting" };
+		if (!oldString) return { ok: false, error: "old_string must not be empty" };
+		const before = this.#reportEdit ?? this.report;
+		const matches = before.split(oldString).length - 1;
+		if (matches === 0) return { ok: false, error: "old_string was not found in the report" };
+		if (matches > 1 && !replaceAll) {
+			return {
+				ok: false,
+				error: `old_string matches ${matches} times in the report; set replace_all or provide more context`,
+			};
+		}
+		const after = replaceAll ? before.split(oldString).join(newString) : before.replace(oldString, newString);
+		if (after === before) return { ok: false, error: "edit produced no change in the report" };
+		this.#reportEdit = after;
+		const stats = lineDiffStats(before, after);
+		return {
+			ok: true,
+			changed: normalizeReportText(after) !== normalizeReportText(this.report),
+			additions: stats.added,
+			deletions: stats.removed,
+		};
 	}
 
 	async #loop(): Promise<void> {
@@ -1059,6 +1095,7 @@ export class DiscussionEngine {
 		if (!pending || !mom) return "ok";
 		const version = this.reportVersion;
 		const startedAt = Date.now();
+		const before = this.report;
 		const pair = pending.approved
 			? approvalRevisionPrompt(
 					mom.name,
@@ -1119,12 +1156,15 @@ export class DiscussionEngine {
 			return "aborted";
 		}
 		this.#accumulate(this.momUsage, outcome.usage);
-		const changed = normalizeReportText(outcome.text) !== normalizeReportText(this.report);
+		const editCalls = outcome.toolCalls?.filter((call) => call.name === "edit-report") ?? [];
+		const candidate = editCalls.length > 0 ? (this.#reportEdit ?? before) : outcome.text;
+		const changed = normalizeReportText(candidate) !== normalizeReportText(before);
+		this.#reportEdit = null;
 		this.#pendingRevision = null;
 		this.#reviewIndex = pending.reviewerIndex + 1;
 		if (changed) {
-			const previous = this.report;
-			this.report = outcome.text;
+			const previous = before;
+			this.report = candidate;
 			this.reportVersion++;
 			this.#recordWriterAttempt({
 				task: "revision",
@@ -1138,13 +1178,13 @@ export class DiscussionEngine {
 			});
 			this.reportHistory.push({
 				version: this.reportVersion,
-				text: outcome.text,
+				text: candidate,
 				timestamp: Date.now(),
 				after: pending.reviewerName,
 			});
 			this.#staleApprovals(`the report changed to draft v${this.reportVersion} after your approval`);
 			for (const runtime of this.runtime.values()) runtime.approved = false;
-			const { added, removed } = lineDiffStats(previous, outcome.text);
+			const { added, removed } = lineDiffStats(previous, candidate);
 			this.#pushMessage({
 				role: "mom",
 				authorId: "mom",
@@ -1240,10 +1280,16 @@ export class DiscussionEngine {
 		const names = owner.tools ?? [];
 		if (names.length === 0) return undefined;
 		const tools = this.#turnRunner.getTools?.(names) ?? [];
-		// Reopening discussion only makes sense while reviewing the report, so the
-		// tool is hidden during the discussion phase.
-		const visible =
-			this.phase === "reporting" ? tools : tools.filter((tool) => tool.name !== "reopen-discussion");
+		// reopen-discussion only makes sense while reviewing; edit-report only for
+		// the Minutes writer once a draft exists.
+		const reporting = this.phase === "reporting";
+		const visible = tools.filter((tool) => {
+			if (tool.name === "reopen-discussion") return reporting;
+			if (tool.name === "edit-report") {
+				return reporting && !this.#pendingReportDraft && owner === this.config.mom;
+			}
+			return true;
+		});
 		return visible.length > 0 ? visible : undefined;
 	}
 
@@ -1270,6 +1316,7 @@ export class DiscussionEngine {
 	}
 
 	async #runTurn(spec: TurnSpec): Promise<TurnOutcome> {
+		this.#reportEdit = this.report;
 		const endTurn = this.#diagnostics?.enter?.("engine.turn", `${spec.kind}:${spec.participantId}`, {
 			sessionId: this.sessionId,
 			participantId: spec.participantId,
@@ -1319,9 +1366,21 @@ export class DiscussionEngine {
 				maxTokens: spec.maxTokens,
 				signal: controller.signal,
 				...(spec.tools && spec.tools.length > 0 ? { tools: spec.tools } : {}),
+				...(spec.kind === "report" || spec.kind === "revision"
+					? {
+							toolContext: {
+								report: {
+									current: () => this.#reportEdit ?? this.report,
+									edit: (oldString: string, newString: string, replaceAll: boolean) =>
+										this.#editReport(oldString, newString, replaceAll),
+								},
+							},
+						}
+					: {}),
 				onAttemptStart: () => {
 					this.partial = "";
 					this.partialThinking = "";
+					this.#reportEdit = this.report;
 					this.liveToolCalls = this.liveToolCalls.filter((call) => call.endedAt !== undefined);
 					// Drop the failed attempt's streamed blocks; keep executed tools.
 					while (this.liveBlocks.length > 0 && this.liveBlocks.at(-1)?.kind !== "tool") this.liveBlocks.pop();

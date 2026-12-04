@@ -1,4 +1,4 @@
-import type { ToolActorRole, ToolCallRecord, ToolSpec } from "./tools.ts";
+import type { ReportEditor, ToolActorRole, ToolCallRecord, ToolSpec } from "./tools.ts";
 import type { ModelUsage, ThinkingLevel, TurnKind } from "./types.ts";
 
 export interface TurnRequest {
@@ -17,6 +17,8 @@ export interface TurnRequest {
 	signal: AbortSignal;
 	/** Resolved tool definitions for this turn; absent/empty preserves the no-tool request shape. */
 	tools?: readonly ToolSpec[];
+	/** Extra tool-execution context the engine supplies (e.g. the report editor). */
+	toolContext?: { report?: ReportEditor };
 	/** Invoked when a tool call starts executing. */
 	onToolStart?(call: ToolCallRecord): void;
 	/** Invoked after a tool call finishes (success or error). */

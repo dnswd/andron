@@ -204,7 +204,7 @@ export function revisionPrompt(
 		...(custom ? ["WRITER INSTRUCTIONS", custom, ""] : []),
 		`You are ${momName}, the Minutes-of-Meeting writer.`,
 		"Revise the report to address the reviewer's feedback while preserving accurate consensus from earlier drafts.",
-		"Output only the complete revised report in Markdown. No meta-commentary.",
+		"If an edit-report tool is available, apply the changes with targeted edits instead of re-emitting the report; otherwise output only the complete revised report. No meta-commentary.",
 	].join("\n");
 
 	const prompt = [
@@ -219,7 +219,7 @@ export function revisionPrompt(
 		`FEEDBACK FROM ${reviewerName}`,
 		feedback.trim(),
 		"",
-		`Produce the complete revised report (draft v${version + 1}).`,
+		`Produce draft v${version + 1} — apply edit-report edits if available, otherwise return the complete revised report.`,
 	].join("\n");
 
 	return { system, prompt };
@@ -244,7 +244,7 @@ export function approvalRevisionPrompt(
 		`You are ${momName}, the Minutes-of-Meeting writer.`,
 		`${reviewerName} approved the current report. Verify it and make only strictly necessary corrections for accuracy or completeness.`,
 		"If no correction is strictly necessary, return the current draft verbatim.",
-		"Output only the complete report in Markdown. No meta-commentary.",
+		"If an edit-report tool is available, use it for any strictly necessary correction instead of re-emitting the report; otherwise output only the complete report. No meta-commentary.",
 	].join("\n");
 
 	const prompt = [
@@ -257,7 +257,7 @@ export function approvalRevisionPrompt(
 		report.trim(),
 		"",
 		"Return the current draft verbatim unless a correction is strictly necessary.",
-		`If you change it, produce the complete report as draft v${version + 1}.`,
+		`If you change it, that becomes draft v${version + 1}.`,
 	].join("\n");
 
 	return { system, prompt };
