@@ -1,3 +1,4 @@
+import { isRecord } from "./guards.ts";
 import { renderTopicWithAttachments } from "./mentions.ts";
 import type { TurnRunner } from "./turn-runner.ts";
 import { MAX_FILE_MUTATIONS, type FileMutation, type ToolCallRecord, type ToolSpec } from "./tools.ts";
@@ -557,6 +558,55 @@ export class DiscussionEngine {
 		}
 	}
 
+	/**
+	 * Apply a `reopen-discussion` tool call from a completed turn: return to the
+	 * discussion phase and force every participant to re-vote. The report draft is
+	 * kept and re-drafted (as a new version) once quorum is reached again.
+	 */
+	#maybeReopen(outcome: TurnOutcome, requesterName: string): boolean {
+		if (this.phase !== "reporting" || outcome.status === "aborted") return false;
+		const call = outcome.toolCalls?.find((entry) => entry.name === "reopen-discussion" && !entry.error);
+		if (!call) return false;
+		const reason =
+			isRecord(call.input) && typeof call.input.reason === "string" && call.input.reason.trim().length > 0
+				? call.input.reason.trim()
+				: "an undiscussed point";
+		this.#applyReopen(reason, requesterName);
+		return true;
+	}
+
+	#applyReopen(reason: string, requesterName: string): void {
+		const detail = `${requesterName} reopened discussion to cover an undiscussed point: ${reason}`;
+		this.phase = "discussion";
+		this.#currentIndex = 0;
+		this.#reviewIndex = 0;
+		this.#pass = 0;
+		this.#pendingRevision = null;
+		this.#pendingReportDraft = false;
+		this.#quorumReached = false;
+		this.approved.clear();
+		for (const runtime of this.runtime.values()) {
+			runtime.quorum = null;
+			runtime.quorumStale = true;
+			runtime.quorumStaleReason = detail;
+			runtime.approved = false;
+			runtime.approvalStale = true;
+			runtime.approvalStaleReason = detail;
+			runtime.status = "idle";
+			runtime.error = undefined;
+		}
+		this.#pushMessage({
+			role: "system",
+			authorId: null,
+			authorName: "System",
+			kind: "system",
+			content: `${detail}. All quorum votes are stale; the draft is kept and revised after the new round.`,
+		});
+		this.#notice("warning", `Reopened discussion: ${reason}`);
+		this.#emit({ type: "phase", phase: this.phase });
+		this.#emit({ type: "approvals", ids: [] });
+	}
+
 	async #loop(): Promise<void> {
 		this.#loopActive = true;
 		const endLoop = this.#diagnostics?.enter?.("engine.loop", "loop", {
@@ -822,6 +872,7 @@ export class DiscussionEngine {
 		});
 		const endedAt = Date.now();
 		if (outcome.status === "aborted") return "aborted";
+		if (this.#maybeReopen(outcome, mom.name)) return "ok";
 		if (outcome.status === "error") {
 			this.#recordWriterAttempt({
 				task: "report",
@@ -847,21 +898,22 @@ export class DiscussionEngine {
 			this.pause();
 			return "aborted";
 		}
+		const nextVersion = this.report.trim().length > 0 ? this.reportVersion + 1 : 1;
 		this.#recordWriterAttempt({
 			task: "report",
 			round: Math.max(1, this.round),
 			version: 0,
-			resultVersion: 1,
+			resultVersion: nextVersion,
 			status: "ok",
 			startedAt,
 			endedAt,
 			...(outcome.toolCalls?.length ? { toolCalls: outcome.toolCalls } : {}),
 		});
 		this.report = outcome.text;
-		this.reportVersion = 1;
+		this.reportVersion = nextVersion;
 		this.#accumulate(this.momUsage, outcome.usage);
 		this.reportHistory.push({
-			version: 1,
+			version: nextVersion,
 			text: outcome.text,
 			timestamp: Date.now(),
 		});
@@ -879,7 +931,7 @@ export class DiscussionEngine {
 			authorId: "mom",
 			authorName: mom.name,
 			kind: "report",
-			content: `Draft v1 ready — ${reportLines(outcome.text).length} lines.`,
+			content: `Draft v${nextVersion} ready — ${reportLines(outcome.text).length} lines.`,
 		});
 		this.#emit({ type: "report", text: this.report, version: this.reportVersion });
 		this.#emit({ type: "approvals", ids: [] });
@@ -911,6 +963,7 @@ export class DiscussionEngine {
 			tools: this.#toolsFor(participant),
 		});
 		if (outcome.status === "aborted") return "aborted";
+		if (this.#maybeReopen(outcome, participant.name)) return "ok";
 		if (outcome.status === "error") {
 			this.#notice(
 				"warning",
@@ -1033,6 +1086,7 @@ export class DiscussionEngine {
 		});
 		const endedAt = Date.now();
 		if (outcome.status === "aborted") return "aborted";
+		if (this.#maybeReopen(outcome, mom.name)) return "ok";
 		if (outcome.status === "error") {
 			this.#recordWriterAttempt({
 				task: "revision",
@@ -1181,7 +1235,11 @@ export class DiscussionEngine {
 		const names = owner.tools ?? [];
 		if (names.length === 0) return undefined;
 		const tools = this.#turnRunner.getTools?.(names) ?? [];
-		return tools.length > 0 ? tools : undefined;
+		// Reopening discussion only makes sense while reviewing the report, so the
+		// tool is hidden during the discussion phase.
+		const visible =
+			this.phase === "reporting" ? tools : tools.filter((tool) => tool.name !== "reopen-discussion");
+		return visible.length > 0 ? visible : undefined;
 	}
 
 	/** Runs a turn, retrying the whole turn on failure; the caller pauses on exhaustion. */

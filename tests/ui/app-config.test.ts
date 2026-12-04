@@ -201,7 +201,8 @@ describe("App setup wiring", () => {
 		for (let index = 0; index < 3; index += 1) app.handleInput("\t");
 		app.handleInput("\r");
 		const picker = plain(app.render(100));
-		expect(picker).toContain("of 7 enabled");
+		expect(picker).toContain("of 8 enabled");
+		expect(picker).toContain("[ ] reopen-discussion");
 		expect(picker).toContain("[ ] read");
 		expect(picker).toContain("[ ] edit");
 		expect(picker).toContain("[ ] write");
@@ -244,7 +245,7 @@ describe("App setup wiring", () => {
 		for (let index = 0; index < 3; index += 1) app.handleInput("\t");
 		app.handleInput("\r");
 		const picker = plain(app.render(100));
-		expect(picker).toContain("of 8 enabled");
+		expect(picker).toContain("of 9 enabled");
 		expect(picker).toContain("[ ] ask");
 		expect(picker).toContain("[ ] browser");
 		expect(picker).toMatch(/browser · network/u);

@@ -12,6 +12,7 @@ import { createGlobTool, createGrepTool } from "../adapters/tools/search.ts";
 import { createShellTool } from "../adapters/tools/shell.ts";
 import { createBrowserTool } from "../adapters/tools/browser.ts";
 import { createAskTool } from "../adapters/tools/ask.ts";
+import { createReopenDiscussionTool } from "../adapters/tools/reopen.ts";
 import { ApprovalBroker } from "./discussion/approval.ts";
 import { AskBroker } from "./discussion/ask.ts";
 import type { ConfigStore, StoredConfig } from "../adapters/config-store.ts";
@@ -165,6 +166,7 @@ export class App implements Component {
 				present: (request, signal) => this.#ask.request(request, signal),
 				onAnswered: (_request, _result, content) => this.#activeEngine?.publishUserAnswer(content),
 			}),
+			createReopenDiscussionTool(),
 		);
 		if (browserCdpUrl) tools.push(createBrowserTool({ cdpUrl: browserCdpUrl }));
 		this.#toolCatalog = buildToolCatalog(tools);

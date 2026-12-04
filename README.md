@@ -108,7 +108,7 @@ Mouse capture is enabled so the wheel can scroll during a streaming turn. That c
 
 ### Tools
 
-Tools are opt-in per speaker in the setup tool picker; participants and the Minutes writer start with **no tools**, and each can be granted a subset explicitly. Unavailable configured tool names are dropped when a request is built. The build exposes `read`, `grep`, and `glob` (read-only), `edit` and `write` (mutating, workspace-confined), `shell` (`host` risk, disabled unless explicitly enabled), `ask` (`interactive`), and — only when a CDP endpoint is configured — `browser` (`network` risk).
+Tools are opt-in per speaker in the setup tool picker; participants and the Minutes writer start with **no tools**, and each can be granted a subset explicitly. Unavailable configured tool names are dropped when a request is built. The build exposes `read`, `grep`, and `glob` (read-only), `edit` and `write` (mutating, workspace-confined), `shell` (`host` risk, disabled unless explicitly enabled), `ask` (`interactive`), `reopen-discussion` (`mutating`: during report review, returns the session to discussion and stales every quorum vote so an undiscussed point can be covered), and — only when a CDP endpoint is configured — `browser` (`network` risk).
 
 Within one turn, tool calls execute in a loop until the model stops calling them; there is no per-turn tool-step cap and no wall-clock turn timeout by default. A per-tool timeout returns a tool error to the model and the turn continues; Stop/steer is the only way to end a turn that cannot make progress.
 
@@ -187,6 +187,7 @@ Both files are local and may contain prompts, attachments, reasoning, and tool o
 4. `reporting` — the Minutes writer drafts v1, then each participant reviews the current draft in creation order and the Minutes writer takes a verification/revision turn immediately after every review:
    - approve with `<APPROVED>` → the Minutes writer verifies and normally returns the draft verbatim; the approval stands.
    - reject → the Minutes writer revises the draft from the feedback.
+   - **reopen** (`reopen-discussion` tool) → the session returns to discussion: every quorum vote is marked stale, approvals are cleared, and the draft is kept and re-drafted as the next version once quorum is reached again. Use it when the draft depends on something the participants never discussed.
    A revision that changes the draft increments the version and clears all approvals (with a visible notice when the triggering review had approved). A no-op revision preserves approvals and creates no version.
    Draft v1 and each revision appear in the transcript as summary cards with a `ctrl+r` report / `ctrl+t` agent-log hint; the full text stays in the report pane and writer log.
 5. The session completes when every participant approved the same unchanged draft; the final post-approval writer verification is what closes the pass. A pass cap finalizes the latest draft with a warning.

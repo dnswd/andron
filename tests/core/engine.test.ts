@@ -2556,6 +2556,81 @@ describe("DiscussionEngine", () => {
 		expect(runner.requests[1]?.kind).toBe("revision");
 		expect(engine.momUsage).toEqual({ input: 17, output: 8, total: 25, cost: 0.0015, turns: 2 });
 	});
+
+	test("reopen-discussion reverses reporting to discussion and stales all quorum", async () => {
+		const reopenCall: ToolCallRecord = {
+			id: "call-reopen",
+			name: "reopen-discussion",
+			input: { reason: "rate-limit semantics were never discussed" },
+			startedAt: 1,
+		};
+		const runner = new ScriptedRunner([
+			ok("ada\n<QUORUM>TRUE</QUORUM>"),
+			ok("bob\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES"),
+			ok("REPORT v1"),
+			okCalls("This depends on something we never discussed.", [reopenCall]),
+		]);
+		const engine = createEngine(config(), runner);
+
+		let captured: { phase: string; quorums: Array<boolean | null>; stale: boolean[] } | undefined;
+		let sawReporting = false;
+		engine.subscribe((event) => {
+			if (event.type === "phase" && event.phase === "reporting") sawReporting = true;
+			if (sawReporting && event.type === "phase" && event.phase === "discussion") {
+				captured = {
+					phase: engine.phase,
+					quorums: [...engine.runtime.values()].map((state) => state.quorum),
+					stale: [...engine.runtime.values()].map((state) => state.quorumStale === true),
+				};
+				engine.stop();
+			}
+		});
+
+		await engine.start();
+
+		expect(captured?.phase).toBe("discussion");
+		expect(captured?.quorums).toEqual([null, null]);
+		expect(captured?.stale).toEqual([true, true]);
+		// The report is kept and the round restarts from the first participant.
+		expect(engine.report).toBe("REPORT v1");
+		expect(engine.snapshot().currentIndex).toBe(0);
+		expect(engine.messages.some((entry) => entry.content.includes("reopened discussion"))).toBe(true);
+	});
+
+	test("a reopened session re-drafts the report as the next version", async () => {
+		const reopenCall: ToolCallRecord = {
+			id: "call-reopen",
+			name: "reopen-discussion",
+			input: { reason: "an unmentioned constraint" },
+			startedAt: 1,
+		};
+		const runner = new ScriptedRunner([
+			ok("ada\n<QUORUM>TRUE</QUORUM>"),
+			ok("bob\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES1"),
+			ok("REPORT v1"),
+			okCalls("needs discussion", [reopenCall]),
+			ok("ada\n<QUORUM>TRUE</QUORUM>"),
+			ok("bob\n<QUORUM>TRUE</QUORUM>"),
+			ok("NOTES2"),
+			ok("REPORT v2"),
+		]);
+		const engine = createEngine(config(), runner);
+
+		let secondVersion: number | undefined;
+		engine.subscribe((event) => {
+			if (event.type === "report" && event.version === 2) {
+				secondVersion = event.version;
+				engine.stop();
+			}
+		});
+
+		await engine.start();
+
+		expect(secondVersion).toBe(2);
+		expect(engine.reportHistory.map((entry) => entry.version)).toEqual([1, 2]);
+	});
 });
 
 describe("user answers", () => {
