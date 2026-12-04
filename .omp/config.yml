@@ -1,0 +1,8 @@
+# andron — project-level omp settings.
+#
+# clarify-don't-assume skill toggle.
+# The skill is ENABLED while it is absent from disabledExtensions.
+# To DISABLE it in this project, replace the empty list below with:
+#   disabledExtensions:
+#     - skill:clarify-dont-assume
+disabledExtensions: []
